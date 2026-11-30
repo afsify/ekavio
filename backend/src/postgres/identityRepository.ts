@@ -19,7 +19,7 @@ import { phoneUserIds } from '../services/identityPolicy.js';
 interface UserRow extends QueryResultRow {
   id: string;
   name: string;
-  phone: string;
+  phone: string | null;
   password_hash: string | null;
   platform_role: 'operator' | null;
 }

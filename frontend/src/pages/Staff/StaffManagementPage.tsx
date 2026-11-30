@@ -14,7 +14,7 @@ import { OperationForm } from '../../components/ui/OperationForm';
 import { useOperationalScope } from '../../hooks/useOperationalContext';
 import { uncertainWrite, optionalEmailValid } from '../../utils/mutationOutcome';
 
-interface Member { id: string; name: string; phone: string; role: string }
+interface Member { id: string; name: string; phone: string | null; role: string }
 interface Invitation { id: string; name: string; phone:string;email:string|null;custom_role_id:string|null;branch_ids:string[]; role: string; expires_at: string; revoked_at: string | null; consumed_at: string | null }
 export default function StaffManagementPage() { const scope=useOperationalScope();return <StaffWorkspace key={JSON.stringify(scope)}/>; }
 function StaffWorkspace() {

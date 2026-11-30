@@ -6,7 +6,7 @@ import { AppError } from '../utils/AppError.js';
 export interface StaffRecord {
   id: string;
   name: string;
-  phone: string;
+  phone: string | null;
   role: MembershipRole;
   membershipId: string;
   branchIds: string[];

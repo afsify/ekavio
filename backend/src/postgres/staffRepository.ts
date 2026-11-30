@@ -18,7 +18,7 @@ import {
 interface StaffRow extends QueryResultRow {
   id: string;
   name: string;
-  phone: string;
+  phone: string | null;
   role: MembershipRole;
   membership_id: string;
   branch_ids: string[];

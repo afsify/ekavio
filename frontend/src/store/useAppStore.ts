@@ -46,7 +46,7 @@ export interface UserProfile {
   role: string;
   permissions?: string[];
   name?: string;
-  phone?: string;
+  phone?: string | null;
   assignments?: UserAssignment[];
   memberships?: MembershipContext[];
 }

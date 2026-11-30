@@ -32,7 +32,7 @@ export interface IdentityUser {
   tenantId: string;
   role: string;
   name?: string;
-  phone: string;
+  phone: string | null;
   passwordHash: string;
   assignments: IdentityAssignment[];
   platformOperator?: boolean;
@@ -66,7 +66,7 @@ export interface PublicUser {
   role: MembershipRole;
   permissions: Permission[];
   name?: string;
-  phone: string;
+  phone: string | null;
   assignments: Array<IdentityAssignment & { orgName?: string }>;
   memberships: MembershipContext[];
 }

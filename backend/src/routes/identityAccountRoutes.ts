@@ -37,6 +37,9 @@ export const createIdentityAccountRouter = (getService = getIdentityAccountServi
   });
   router.post('/accept-invitation', validateRequest(passwordBody), handle(async (request) => { await getService().acceptInvitation(request.body.token, request.body.password); return { message: 'Account ready. Sign in.' }; }));
   router.post('/accept-existing-invitation', authenticate, validateRequest(tokenBody), handle(async request=>{await getService().acceptInvitation(request.body.token,undefined,request.auth!.userId);return {message:'Organization joined. Refresh your workspace context.'};}));
+  router.put('/contact-phone', authenticate,
+    validateRequest(z.object({ contactPhone: z.string().trim().min(1).max(32).nullable() }).strict()),
+    handle(request => getService().updateContactPhone(request.auth!.userId, request.body.contactPhone)));
   router.get('/email', authenticate, handle((request) => getService().emailState(request.auth!.userId)));
   router.put('/email', authenticate, validateRequest(z.object({ email: emailSchema }).strict()), handle(async (request) => { await getService().proposeEmail(request.auth!.userId, request.body.email); return { message: 'Check your email to verify' }; }));
   router.post('/email/resend', authenticate, validateRequest(empty), handle(async (request) => { await getService().resendEmail(request.auth!.userId); return { message: 'Verification sent' }; }));
