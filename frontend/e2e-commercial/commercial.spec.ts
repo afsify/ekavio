@@ -116,8 +116,11 @@ for (const width of [320, 360, 390, 768, 1024, 1440, 1920]) for (const theme of 
   });
   try {
     await submit.click();
-    await expect(page.locator('form[aria-busy=true]')).toBeVisible();
-    await expect(submit).toBeDisabled();
+    const busyForm = page.locator('form[aria-busy=true]');
+    await expect(busyForm).toBeVisible();
+    const processingButton = busyForm.getByRole('button', { name: 'Processing...', exact: true });
+    await expect(processingButton).toBeDisabled();
+    await expect(processingButton).toHaveAttribute('aria-busy', 'true');
   } finally {
     releaseCompletion();
   }
