@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import test, { type TestContext } from 'node:test';
 import express from 'express';
 import type { NextFunction, Response } from 'express';
-import { createAccessRequestRateLimiter } from '../src/routes/publicRoutes.js';
+import { createAccessRequestRateLimiter, createPublicRoutes } from '../src/routes/publicRoutes.js';
 import {
   operatorAccessRequestUpdateSchema,
   publicAccessRequestSchema,
@@ -231,6 +231,29 @@ const listen = async (context: TestContext, app: express.Express): Promise<strin
   }));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 };
+
+test('commercial onboarding rejects the legacy wire format and shares a mailbox request IP limit', async context => {
+  const app = express();
+  app.use(express.json(), createPublicRoutes({ enabled: false, publicUrl: '', async send() {
+    throw new Error('Disabled test transport must not send');
+  } }));
+  const base = await listen(context, app);
+  const post = (path: string, data: object) => fetch(base + '/onboarding/' + path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  });
+  const token = 'A'.repeat(43);
+  const legacy = await post('complete', { token, password: 'synthetic-password', timezone: 'Asia/Kolkata' });
+  assert.equal(legacy.status, 400);
+  assert.equal(legacy.headers.get('Cache-Control'), 'no-store');
+  assert.equal((await post('request-mailbox', { token, email: 'alternate@example.invalid' })).status, 400);
+  for (let index = 0; index < 8; index++) {
+    const accepted = await post('request-mailbox', { token });
+    assert.equal(accepted.status, 202);
+    assert.equal(accepted.headers.get('Cache-Control'), 'no-store');
+    assert.doesNotMatch(await accepted.text(), /alternate@example|AAAAA/);
+  }
+  assert.equal((await post('inspect-mailbox', { mailboxToken: token })).status, 429);
+});
 
 test('public access request IP limiter rejects obvious bursts', async (context) => {
   const app = express();

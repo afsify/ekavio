@@ -96,8 +96,9 @@ closed, including if another account appears after issuance. Reuse never changes
 password. Do not create a new guessed identity or manually edit membership/email
 rows to bypass this; safe authenticated existing-account linking is V2-08C work.
 
-Commercial owner onboarding recommends recovery email and retains an access-request
-email when omitted. It remains pending until the owner verifies in Settings. Existing
+Commercial owner onboarding through migration 022 retains an access-request email as pending.
+For the proposed mailbox-proven flow from migration 023, use the release and rollback
+controls in [ADR 0032](../adr/0032-commercial-owner-mailbox-enrollment.md). Existing
 phone-only historical/staging requests remain compatible and never gain operator status.
 
 ## Automated acceptance and retention

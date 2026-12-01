@@ -1,6 +1,6 @@
 import type { PoolClient, QueryResultRow } from 'pg';
 import { assertSeatCapacity, lockOrganizationSeats, lockSeatCatalogue } from './seatCapacity.js';
-import { lockNewPhone, requirePhone } from '../services/identityPolicy.js';
+import { emailSchema, lockNewPhone, requirePhone } from '../services/identityPolicy.js';
 import type {
   FinalizeAgreementInput,
   RecordManualPaymentInput,
@@ -167,6 +167,8 @@ const projectPayment = (row: PaymentRow): ManualPaymentRecord => ({
   voidedAt: row.voided_at,
   voidReason: row.void_reason,
 });
+
+const unavailableOnboarding = () => new AppError('Onboarding invitation is invalid, expired, used, or revoked', 410);
 
 const projectInvitation = (row: InvitationRow): OnboardingInvitationRecord => ({
   id: row.id,
@@ -578,11 +580,14 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
       if (!['paid', 'onboarding_pending'].includes(row.status)) {
         throw new AppError('Agreement must be exactly settled before onboarding', 409);
       }
-      const request = await client.query<{ status: string }>(`
-        SELECT status FROM commercial_access_requests WHERE id = $1 FOR UPDATE
+      const request = await client.query<{ status: string; email: string | null }>(`
+        SELECT status, email FROM commercial_access_requests WHERE id = $1 FOR UPDATE
       `, [row.access_request_id]);
       if (request.rows[0]?.status !== 'approved') {
         throw new AppError('Access request must remain approved before onboarding', 409);
+      }
+      if (!emailSchema.safeParse(request.rows[0].email).success) {
+        throw new AppError('An approved owner email is required; resolve the access request before issuing a link', 409);
       }
       const total = await client.query<{ total: string }>(`
         SELECT COALESCE(SUM(amount_minor) FILTER (WHERE status = 'confirmed'), 0)::text AS total
@@ -600,6 +605,7 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
         FOR UPDATE
       `, [agreementId]);
       if (previous.rows[0]) {
+        await this.revokeInvitationMailbox(client, previous.rows[0].id);
         await client.query(`
           UPDATE commercial_onboarding_invitations
           SET revoked_by_user_id = $2, revoked_at = $3,
@@ -658,6 +664,7 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
         WHERE id = $1 AND agreement_id = $2 AND revoked_at IS NULL AND consumed_at IS NULL
       `, [invitationId, agreementId, actorUserId, now, reason]);
       if (revoked.rowCount !== 1) throw new AppError('Active onboarding invitation not found', 404);
+      await this.revokeInvitationMailbox(client, invitationId);
       await client.query(`
         UPDATE commercial_agreements SET status = 'paid', updated_at = $2 WHERE id = $1
       `, [agreementId, now]);
@@ -670,7 +677,72 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
     });
   }
 
-  public async inspectInvitation(tokenHash: string, now: Date): Promise<OnboardingInspection> {
+  private async revokeInvitationMailbox(client: PoolClient, invitationId: string): Promise<void> {
+    await client.query(`
+      UPDATE commercial_owner_mailbox_challenges SET revoked_at = clock_timestamp()
+      WHERE invitation_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL
+    `, [invitationId]);
+  }
+
+  public issueMailboxChallenge(
+    handoffHash: string,
+    secretHash: string,
+  ): Promise<{ id: string; email: string } | null> {
+    return this.database.transaction(async client => {
+      // Order matches invitation issue/revoke and final redemption.
+      const agreement = await client.query<{ id: string }>(`
+        SELECT a.id FROM commercial_agreements a JOIN commercial_onboarding_invitations i ON i.agreement_id = a.id
+        WHERE i.token_hash = $1 FOR UPDATE OF a
+      `, [handoffHash]);
+      if (!agreement.rows[0]) return null;
+      const target = await client.query<{ id: string; email: string | null }>(`
+        SELECT i.id, r.email FROM commercial_onboarding_invitations i
+        JOIN commercial_agreements a ON a.id = i.agreement_id
+        JOIN commercial_access_requests r ON r.id = a.access_request_id
+        WHERE i.token_hash = $1 AND a.id = $2 AND a.status = 'onboarding_pending'
+          AND a.organization_id IS NULL AND r.status = 'approved'
+          AND i.consumed_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > clock_timestamp()
+        FOR UPDATE OF i, r
+      `, [handoffHash, agreement.rows[0].id]);
+      const invitation = target.rows[0];
+      const approved = emailSchema.safeParse(invitation?.email);
+      if (!invitation || !approved.success) return null;
+      const email = approved.data.toLowerCase();
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['owner-mailbox-delivery:' + email]);
+      const recent = await client.query(`
+        SELECT 1 FROM commercial_owner_mailbox_challenges
+        WHERE (invitation_id = $1 OR normalized_email = $2)
+          AND created_at > clock_timestamp() - interval '60 seconds'
+        LIMIT 1
+      `, [invitation.id, email]);
+      if (recent.rowCount) return null;
+      // Expiry does not remove a row from the current-challenge unique index.
+      await this.revokeInvitationMailbox(client, invitation.id);
+      const issued = await client.query<{ id: string }>(`
+        WITH issued_at AS (SELECT clock_timestamp() AS value)
+        INSERT INTO commercial_owner_mailbox_challenges
+          (invitation_id, normalized_email, secret_hash, created_at, expires_at)
+        SELECT i.id, $2, $3, value, LEAST(i.expires_at, value + interval '30 minutes')
+        FROM commercial_onboarding_invitations i CROSS JOIN issued_at WHERE i.id = $1 AND i.expires_at > value
+        RETURNING id
+      `, [invitation.id, email, secretHash]);
+      return issued.rows[0] ? { id: issued.rows[0].id, email } : null;
+    });
+  }
+
+  public async revokeMailboxChallenge(id: string): Promise<void> {
+    await this.database.query(`
+      UPDATE commercial_owner_mailbox_challenges SET revoked_at = clock_timestamp()
+      WHERE id = $1 AND consumed_at IS NULL AND revoked_at IS NULL
+    `, [id]);
+  }
+
+  public async inspectInvitation(tokenHash: string, now: Date, mailbox = false): Promise<OnboardingInspection> {
+    const proofJoin = mailbox ? 'JOIN commercial_owner_mailbox_challenges c ON c.invitation_id = i.id' : '';
+    const proofPredicate = mailbox
+      ? "c.secret_hash = $1 AND c.consumed_at IS NULL AND c.revoked_at IS NULL AND c.expires_at > clock_timestamp() AND c.normalized_email = lower(btrim(r.email))"
+      : 'i.token_hash = $1';
+    const expiry = mailbox ? 'LEAST(c.expires_at, i.expires_at)' : 'i.expires_at';
     const result = await this.database.query<{
       business_name: string;
       contact_name: string;
@@ -689,13 +761,15 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
           SELECT ao.name FROM add_ons ao
           WHERE ao.key = ANY(a.selected_add_on_keys) ORDER BY ao.key
         ) AS add_on_names,
-        a.starts_at, a.current_period_ends_at, i.expires_at,
+        a.starts_at, a.current_period_ends_at, ${expiry} AS expires_at,
         a.status AS agreement_status, i.revoked_at, i.consumed_at
       FROM commercial_onboarding_invitations i
       JOIN commercial_agreements a ON a.id = i.agreement_id
       JOIN commercial_access_requests r ON r.id = a.access_request_id
       LEFT JOIN plans p ON p.key = a.selected_plan_key
-      WHERE i.token_hash = $1
+      ${proofJoin}
+      WHERE ${proofPredicate} AND r.status = 'approved' AND a.organization_id IS NULL
+        AND i.expires_at > clock_timestamp()
     `, [tokenHash]);
     const row = result.rows[0];
     if (
@@ -722,6 +796,13 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
   ): Promise<{ businessName: string }> {
     return this.database.transaction(async (client) => {
       await lockSeatCatalogue(client);
+      const agreement = await client.query<{ id: string }>(`
+        SELECT a.id FROM commercial_agreements a
+        JOIN commercial_onboarding_invitations i ON i.agreement_id = a.id
+        JOIN commercial_owner_mailbox_challenges c ON c.invitation_id = i.id
+        WHERE c.secret_hash = $1 FOR UPDATE OF a
+      `, [input.mailboxHash]);
+      if (!agreement.rows[0]) throw unavailableOnboarding();
       const locked = await client.query<AgreementRow & {
         invitation_id: string;
         expires_at: Date;
@@ -732,18 +813,22 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
         business_type: string;
         contact_name: string;
         normalized_phone: string;
-        contact_email: string | null;
+        mailbox_id: string;
+        owner_email: string;
       }>(`
         SELECT a.*, a.list_subtotal_minor::text, a.agreed_total_minor::text,
           i.id AS invitation_id, i.expires_at, i.revoked_at, i.consumed_at,
           r.status AS request_status, r.business_name, r.business_type,
-          r.contact_name, r.normalized_phone, r.email AS contact_email
+          r.contact_name, r.normalized_phone, c.id AS mailbox_id, c.normalized_email AS owner_email
         FROM commercial_onboarding_invitations i
         JOIN commercial_agreements a ON a.id = i.agreement_id
         JOIN commercial_access_requests r ON r.id = a.access_request_id
-        WHERE i.token_hash = $1
-        FOR UPDATE OF i, a, r
-      `, [input.tokenHash]);
+        JOIN commercial_owner_mailbox_challenges c ON c.invitation_id = i.id
+        WHERE c.secret_hash = $1 AND a.id = $2
+          AND c.consumed_at IS NULL AND c.revoked_at IS NULL AND c.expires_at > clock_timestamp()
+          AND c.normalized_email = lower(btrim(r.email)) AND i.expires_at > clock_timestamp()
+        FOR UPDATE OF i, r, c
+      `, [input.mailboxHash, agreement.rows[0].id]);
       const row = locked.rows[0];
       if (
         !row
@@ -752,8 +837,7 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
         || row.expires_at <= input.now
         || row.status !== 'onboarding_pending'
       ) throw new AppError('Onboarding invitation is invalid, expired, used, or revoked', 410);
-      if (row.request_status !== 'approved') throw new AppError('Access request is not approved', 409);
-      if (row.organization_id) throw new AppError('Agreement is already activated', 409);
+      if (row.request_status !== 'approved' || row.organization_id) throw unavailableOnboarding();
 
       const total = await client.query<{ total: string }>(`
         SELECT COALESCE(SUM(amount_minor) FILTER (WHERE status = 'confirmed'), 0)::text AS total
@@ -785,21 +869,17 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
       const organizationId = organization.rows[0]!.id;
       const user = await client.query<{ id: string }>(`
         INSERT INTO users
-          (legacy_mongo_id, name, phone, password_hash, platform_role, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, NULL, $5, $5)
+          (legacy_mongo_id, name, phone, contact_phone, password_hash, platform_role, created_at, updated_at)
+        VALUES ($1, $2, NULL, $3, $4, NULL, $5, $5)
         RETURNING id
       `, [input.legacyIds.user, row.contact_name, row.normalized_phone, input.passwordHash, input.now]);
       const userId = user.rows[0]!.id;
-      // Operator-entered/contact email is not proof of mailbox control. Preserve
-      // it only as pending; the owner must explicitly verify through Settings.
-      const ownerEmail = input.ownerEmail ?? row.contact_email;
-      if (ownerEmail) {
-        const email = ownerEmail.trim().toLowerCase();
-        if ((await client.query("SELECT 1 FROM user_email_identities WHERE normalized_email=$1 AND state <> 'replaced'", [email])).rowCount) {
-          throw new AppError('Email identity already exists; operator resolution is required', 409);
-        }
-        await client.query("INSERT INTO user_email_identities(user_id,display_email,normalized_email,state) VALUES ($1,$2,$3,'pending')", [userId, ownerEmail.trim(), email]);
-      }
+      const emailClaim = await client.query(`
+        INSERT INTO user_email_identities (user_id, display_email, normalized_email, state, verified_at)
+        VALUES ($1, $2, $2, 'verified', $3)
+        ON CONFLICT (normalized_email) WHERE state <> 'replaced' DO NOTHING
+      `, [userId, row.owner_email, input.now]);
+      if (emailClaim.rowCount !== 1) throw unavailableOnboarding();
       const branch = await client.query<{ id: string }>(`
         INSERT INTO branches
           (legacy_mongo_id, organization_id, name, code, status, timezone, created_at, updated_at)
@@ -848,6 +928,13 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
 
       await lockOrganizationSeats(client, organizationId);
       await assertSeatCapacity(this.database, client, organizationId);
+      const consumed = await client.query(`
+        WITH redeemed_at AS (SELECT clock_timestamp() AS value)
+        UPDATE commercial_owner_mailbox_challenges SET consumed_at = value
+        FROM redeemed_at WHERE id = $1 AND expires_at > value
+          AND consumed_at IS NULL AND revoked_at IS NULL
+      `, [row.mailbox_id]);
+      if (consumed.rowCount !== 1) throw unavailableOnboarding();
       await client.query(`
         UPDATE commercial_onboarding_invitations
         SET consumed_at = $2, consumed_user_id = $3, consumed_organization_id = $4

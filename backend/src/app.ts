@@ -10,12 +10,14 @@ import swaggerUi from 'swagger-ui-express';
 import type { RuntimeConfig } from './config/env.js';
 import { swaggerDocs } from './config/swagger.js';
 import { createRoutes } from './routes/index.js';
+import type { EmailService } from './services/emailService.js';
 import type { IdentityAccountService } from './services/identityAccountService.js';
 import { createHealthRouter, type ReadinessProbe } from './routes/healthRoutes.js';
 import { AppError } from './utils/AppError.js';
 
 interface CreateAppOptions {
   identityAccountService?: IdentityAccountService;
+  ownerSetupEmail?: EmailService;
   config: RuntimeConfig;
   isReady?: ReadinessProbe;
 }
@@ -81,6 +83,7 @@ export const createApp = ({
     postgresql: false,
   }),
   identityAccountService,
+  ownerSetupEmail,
 }: CreateAppOptions) => {
   const app = express();
   app.set('trust proxy', config.trustProxyHops);
@@ -117,7 +120,7 @@ export const createApp = ({
   app.use('/health', createHealthRouter(isReady));
   app.use(sanitizeMongoInputs);
   app.use('/api/auth', authLimiter);
-  app.use('/api', apiLimiter, createRoutes(identityAccountService ? () => identityAccountService : undefined));
+  app.use('/api', apiLimiter, createRoutes(identityAccountService ? () => identityAccountService : undefined, ownerSetupEmail));
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerDocs));
 
   app.get('/', (_request: Request, response: Response) => {

@@ -38,9 +38,9 @@ export const loadEmailConfig = (environment: NodeJS.ProcessEnv): EmailConfig => 
     port, secure: environment.SMTP_SECURE === 'true', user: environment.SMTP_USER, pass: environment.SMTP_PASS, apiKey: '' };
 };
 // idempotencyKey is the issued challenge id, so a repeated send never duplicates mail.
-export interface ActionEmail { to: string; purpose: 'email_verification' | 'password_reset' | 'staff_invitation'; url: string; idempotencyKey?: string }
+export interface ActionEmail { to: string; purpose: 'email_verification' | 'password_reset' | 'staff_invitation' | 'commercial_owner_setup'; url: string; idempotencyKey?: string }
 export interface EmailService { enabled: boolean; publicUrl: string; send(message: ActionEmail): Promise<void> }
-const labels = { email_verification: ['Verify your email', 'Verify email', '24 hours'], password_reset: ['Reset your password', 'Reset password', '30 minutes'], staff_invitation: ['Your workspace invitation', 'Accept invitation', '48 hours'] } as const;
+const labels = { email_verification: ['Verify your email', 'Verify email', '24 hours'], password_reset: ['Reset your password', 'Reset password', '30 minutes'], staff_invitation: ['Your workspace invitation', 'Accept invitation', '48 hours'], commercial_owner_setup: ['Set up your workspace owner account', 'Choose your password', '30 minutes'] } as const;
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
 export const renderActionEmail = ({ purpose, url }: ActionEmail) => {
   const [subject, action, expiry] = labels[purpose];

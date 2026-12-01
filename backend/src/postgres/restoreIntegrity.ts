@@ -54,7 +54,7 @@ const requiredTables = Object.freeze({
     'hr_leave_requests', 'hr_shift_assignments', 'hr_events', 'hr_leave_decisions', 'hr_commands'],
   tasks: ['work_tasks', 'work_task_events', 'work_task_commands'],
   commercialHistory: ['commercial_access_requests', 'commercial_access_request_events',
-    'commercial_onboarding_invitations', 'organization_billing_profiles', 'commercial_activation_events',
+    'commercial_onboarding_invitations', 'commercial_owner_mailbox_challenges', 'organization_billing_profiles', 'commercial_activation_events',
     'commercial_renewal_events', 'public_offer_pricing', 'public_offer_pricing_events',
     'plan_modules', 'plan_limits', 'add_on_modules', 'add_on_limit_adjustments'],
   authority: ['commercial_runtime_authority', 'operational_runtime_authority', 'final_runtime_authority',
@@ -84,6 +84,7 @@ const expectedMigrations = Object.freeze([
   '020_hr_plus.sql',
   '021_work_tasks.sql',
   '022_email_first_identity.sql',
+  '023_commercial_owner_mailbox_enrollment.sql',
 ] as const);
 
 const identifier = (value: string): string => `"${value.replaceAll('"', '""')}"`;
@@ -123,7 +124,7 @@ const verifySnapshot = async (
     names.length < expectedMigrations.length ||
     expectedMigrations.some((name, index) => names[index] !== name)
   ) {
-    throw new Error('Restored database must include applied checksums 001 through 022 and zero pending migrations');
+    throw new Error('Restored database must include applied checksums 001 through 023 and zero pending migrations');
   }
 
   const tables = Object.values(requiredTables).flat();
@@ -237,6 +238,95 @@ const verifySnapshot = async (
     integrity[`check:${check.table}:${check.name}`] = await countIntegrityFailures(database,
       `SELECT COUNT(*)::TEXT AS count FROM public.${identifier(check.table)} WHERE NOT (${check.expression})`);
   }
+  integrity.invalid_owner_mailbox_links = await countIntegrityFailures(database, `
+    SELECT COUNT(*)::text AS count
+    FROM public.commercial_owner_mailbox_challenges c
+    JOIN public.commercial_onboarding_invitations i ON i.id = c.invitation_id
+    JOIN public.commercial_agreements a ON a.id = i.agreement_id
+    JOIN public.commercial_access_requests r ON r.id = a.access_request_id
+    WHERE c.expires_at > i.expires_at
+      OR (c.consumed_at IS NOT NULL AND (
+      i.consumed_at IS NULL OR a.status <> 'activated' OR r.status <> 'activated'
+      OR i.consumed_organization_id IS DISTINCT FROM a.organization_id
+      OR c.normalized_email IS DISTINCT FROM lower(btrim(r.email))
+      OR EXISTS (SELECT 1 FROM public.commercial_owner_mailbox_challenges other
+        WHERE other.invitation_id = c.invitation_id AND other.id <> c.id AND other.consumed_at IS NOT NULL)
+      OR NOT EXISTS (
+        SELECT 1 FROM public.user_email_identities e
+        WHERE e.user_id = i.consumed_user_id AND e.normalized_email = c.normalized_email
+          AND e.verified_at IS NOT NULL
+      )
+    )) OR (c.consumed_at IS NULL AND c.revoked_at IS NULL
+      AND (i.consumed_at IS NOT NULL OR i.revoked_at IS NOT NULL
+        OR c.normalized_email IS DISTINCT FROM lower(btrim(r.email))))
+  `);
+  integrity.missing_owner_mailbox_guards = await countIntegrityFailures(database, `
+    WITH relations AS (
+      SELECT 'public.commercial_owner_mailbox_challenges'::regclass AS challenge,
+        'public.commercial_onboarding_invitations'::regclass AS invitation
+    ), columns AS (
+      SELECT r.*, id.attnum AS id_key, parent_id.attnum AS parent_key,
+        invitation_id.attnum AS invitation_key, secret_hash.attnum AS secret_key
+      FROM relations r
+      JOIN pg_attribute id ON id.attrelid = r.challenge AND id.attname = 'id' AND id.attnotnull
+      JOIN pg_attribute parent_id ON parent_id.attrelid = r.invitation AND parent_id.attname = 'id'
+      JOIN pg_attribute invitation_id ON invitation_id.attrelid = r.challenge
+        AND invitation_id.attname = 'invitation_id' AND invitation_id.attnotnull
+      JOIN pg_attribute secret_hash ON secret_hash.attrelid = r.challenge
+        AND secret_hash.attname = 'secret_hash' AND secret_hash.attnotnull
+    ), canonical_checks(name, expression) AS (
+      VALUES
+        ('owner_mailbox_normalized_email',
+          $expr$(((normalized_email)::text = lower(btrim((normalized_email)::text))) AND ((normalized_email)::text ~ '^[^[:space:]@]+@[^[:space:]@]+$'::text))$expr$),
+        ('owner_mailbox_secret_hash',
+          $expr$(secret_hash ~ '^[0-9a-f]{64}$'::text)$expr$),
+        ('owner_mailbox_lifecycle',
+          $expr$((expires_at > created_at) AND ((consumed_at IS NULL) OR ((consumed_at >= created_at) AND (consumed_at < expires_at))) AND ((revoked_at IS NULL) OR (revoked_at >= created_at)) AND ((consumed_at IS NULL) OR (revoked_at IS NULL)))$expr$)
+    ), validated AS (
+      SELECT c.* FROM pg_constraint c CROSS JOIN relations r
+      WHERE c.conrelid = r.challenge AND c.convalidated
+        AND coalesce(to_jsonb(c)->>'conenforced', 'true') = 'true'
+    ), unique_indexes AS (
+      SELECT i.* FROM pg_index i
+      JOIN pg_class idx ON idx.oid = i.indexrelid
+      JOIN pg_am method ON method.oid = idx.relam AND method.amname = 'btree'
+      CROSS JOIN relations r
+      WHERE i.indrelid = r.challenge AND i.indisunique AND i.indisvalid AND i.indisready
+        AND i.indislive AND i.indimmediate AND i.indnkeyatts = 1 AND i.indnatts = 1
+    )
+    SELECT (
+      (SELECT count(*) FROM canonical_checks expected WHERE NOT EXISTS (
+        SELECT 1 FROM validated c WHERE c.contype = 'c' AND c.conname = expected.name AND NOT c.connoinherit
+          AND pg_get_expr(c.conbin, c.conrelid) = expected.expression
+      ))
+      + CASE WHEN EXISTS (
+        SELECT 1 FROM validated c CROSS JOIN columns k WHERE c.contype = 'f'
+          AND c.conname = 'commercial_owner_mailbox_challenges_invitation_id_fkey'
+          AND c.confrelid = k.invitation AND c.conkey = ARRAY[k.invitation_key]
+          AND c.confkey = ARRAY[k.parent_key] AND c.confdeltype = 'r'
+          AND c.confupdtype = 'a' AND c.confmatchtype = 's' AND NOT c.condeferrable
+      ) THEN 0 ELSE 1 END
+      + CASE WHEN EXISTS (
+        SELECT 1 FROM validated c JOIN unique_indexes i ON i.indexrelid = c.conindid
+        CROSS JOIN columns k WHERE c.contype = 'p' AND c.conkey = ARRAY[k.id_key]
+          AND i.indisprimary AND i.indkey[0] = k.id_key AND i.indpred IS NULL
+      ) THEN 0 ELSE 1 END
+      + CASE WHEN EXISTS (
+        SELECT 1 FROM validated c JOIN unique_indexes i ON i.indexrelid = c.conindid
+        CROSS JOIN columns k WHERE c.contype = 'u' AND c.conkey = ARRAY[k.secret_key]
+          AND i.indkey[0] = k.secret_key AND i.indpred IS NULL
+      ) THEN 0 ELSE 1 END
+      + CASE WHEN EXISTS (
+        SELECT 1 FROM unique_indexes i JOIN pg_opclass op ON op.oid = i.indclass[0]
+        CROSS JOIN columns k
+        WHERE op.opcname = 'uuid_ops' AND op.opcnamespace = 'pg_catalog'::regnamespace AND op.opcdefault
+          AND i.indoption[0] = 0 AND i.indcollation[0] = 0 AND NOT i.indnullsnotdistinct
+          AND i.indexrelid = to_regclass('public.owner_mailbox_one_current')
+          AND i.indkey[0] = k.invitation_key AND i.indexprs IS NULL
+          AND pg_get_expr(i.indpred, i.indrelid) = '((consumed_at IS NULL) AND (revoked_at IS NULL))'
+      ) THEN 0 ELSE 1 END
+    )::text AS count
+  `);
   integrity.disabled_triggers = await countIntegrityFailures(database, `
     SELECT COUNT(*)::TEXT AS count FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid
       JOIN pg_namespace n ON n.oid=r.relnamespace WHERE n.nspname='public' AND t.tgenabled='D'
@@ -340,8 +430,8 @@ const verifySnapshot = async (
   return {
     status: 'verified',
     coverage: {
-      contractVersion: 'id-01a-recovery-integrity-v2',
-      reviewedThrough: '022_email_first_identity.sql',
+      contractVersion: 'id-01b-recovery-integrity-v1',
+      reviewedThrough: '023_commercial_owner_mailbox_enrollment.sql',
       // Later migrations are checksum/catalogue checked, not automatically
       // certified for their new domain-specific business invariants.
       additionalMigrations: names.slice(expectedMigrations.length),

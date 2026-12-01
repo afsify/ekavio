@@ -1,3 +1,4 @@
+import { EmailCapture } from './helpers/emailCapture.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -7,6 +8,8 @@ import test from 'node:test';
 import bcrypt from 'bcryptjs';
 import { PostgresCommercialRepository } from '../src/postgres/commercialRepository.js';
 import { PostgresDatabase } from '../src/postgres/database.js';
+import { verifyRestoredDatabase } from '../src/postgres/restoreIntegrity.js';
+import { IdentityAccountService } from '../src/services/identityAccountService.js';
 import { PostgresIdentityRepository } from '../src/postgres/identityRepository.js';
 import { PostgresManualCommercialRepository } from '../src/postgres/manualCommercialRepository.js';
 import { getMigrationStatus, migrate } from '../src/postgres/migrations.js';
@@ -43,19 +46,19 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
   });
 
   const migrationDirectory = path.resolve(process.cwd(), 'postgres', 'migrations');
-  const accepted = (await readdir(migrationDirectory)).filter((name) => /^00[1-6]_.*\.sql$/.test(name));
-  for (const name of accepted) {
+  const accepted = (await readdir(migrationDirectory)).filter((name) => name.endsWith('.sql') && Number(name.slice(0, 3)) <= 22);
+  for (const name of accepted.filter(name => Number(name.slice(0, 3)) <= 6)) {
+    await copyFile(path.join(migrationDirectory, name), path.join(temporaryMigrations, name));
+  }
+  await migrate(database, temporaryMigrations);
+  assert.equal((await getMigrationStatus(database, temporaryMigrations)).length, 6);
+  for (const name of accepted.filter(name => Number(name.slice(0, 3)) > 6)) {
     await copyFile(path.join(migrationDirectory, name), path.join(temporaryMigrations, name));
   }
   await migrate(database, temporaryMigrations);
   assert.equal((await database.query<{ count: string }>(
     'SELECT COUNT(*)::text AS count FROM schema_migrations',
-  )).rows[0]?.count, '6');
-  await migrate(database);
-  assert.deepEqual(
-    (await getMigrationStatus(database)).map(({ state }) => state),
-    Array.from({ length: 22 }, () => 'applied'),
-  );
+  )).rows[0]?.count, '22');
 
   const commercialRepository = new PostgresCommercialRepository(database);
   await commercialRepository.reconcileCatalogue();
@@ -83,14 +86,24 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
   }
   const publicService = createPublicCommercialService(publicRepository, { now: () => base });
   const repository = new PostgresManualCommercialRepository(database);
+  const capture = new EmailCapture();
   const service = createManualCommercialService(repository, {
+    email: () => capture,
     normalizePhone: (phone) => phone.startsWith('+') ? phone : `+91${phone.replace(/^0+/, '')}`,
     now: () => base,
     hashPassword: (password) => bcrypt.hash(password, 4),
   });
+  const requestMailbox = async (handoff: string) => {
+    const before = capture.messages.length;
+    service.requestMailboxSetup(handoff);
+    await service.awaitPendingDeliveries();
+    assert.equal(capture.messages.length, before + 1);
+    assert.equal(capture.messages.at(-1)?.purpose, 'commercial_owner_setup');
+    return new URLSearchParams(new URL(capture.messages.at(-1)!.url).hash.slice(1)).get('mailbox')!;
+  };
   let phoneCounter = 100;
   const createRequest = async (
-    values: { phone?: string; planKey?: string | null; addOnKeys?: string[] } = {},
+    values: { phone?: string; planKey?: string | null; addOnKeys?: string[]; email?: string | null } = {},
   ) => {
     const receipt = await publicService.submitRequest({
       businessName: `Integration Business ${phoneCounter}`,
@@ -100,6 +113,7 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
       billingCycle: 'monthly',
       planKey: values.planKey === undefined ? 'pilot-core' : values.planKey,
       addOnKeys: values.addOnKeys ?? ['module-inventory'],
+      ...(values.email !== null ? { email: values.email ?? `${randomUUID()}@example.invalid` } : {}),
       note: 'B5B integration',
     });
     return receipt.receiptId;
@@ -121,6 +135,129 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
       city: 'Kochi', state: 'Kerala', postalCode: '682001', gstin: null,
     },
     ...overrides,
+  });
+
+  const settledHandoff = async (values: Parameters<typeof createRequest>[0] = {}) => {
+    const requestId = await createRequest(values);
+    await approve(requestId);
+    const agreement = await service.finalizeAgreement(requestId, operatorId, agreementInput());
+    await service.recordPayment(agreement.agreement.id, operatorId, {
+      amountMinor: '9000', method: 'cash', paidAt: base.toISOString(), idempotencyKey: randomUUID(),
+    });
+    const issued = await service.issueInvitation(agreement.agreement.id, operatorId);
+    return { requestId, agreementId: agreement.agreement.id, invitationId: issued.invitation.id,
+      handoff: new URLSearchParams(issued.onboardingPath.split('#')[1]).get('token')! };
+  };
+  const tableCounts = async () => (await database.query(`
+    SELECT (SELECT count(*) FROM users)::text AS users,
+      (SELECT count(*) FROM user_email_identities)::text AS email_identities,
+      (SELECT count(*) FROM organizations)::text AS organizations,
+      (SELECT count(*) FROM memberships)::text AS memberships,
+      (SELECT count(*) FROM branches)::text AS branches,
+      (SELECT count(*) FROM subscriptions)::text AS subscriptions,
+      (SELECT count(*) FROM auth_sessions)::text AS sessions
+  `)).rows[0];
+
+  await context.test('populated 022 upgrade preserves completed and outstanding commercial enrollments', async () => {
+    const phone = '+919100005022';
+    const legacyPassword = 'synthetic legacy password';
+    const completed = await settledHandoff({ phone });
+    const pending = await settledHandoff();
+    // Reproduce the stored result of a pre-023 completed commercial signup.
+    const historical = await database.transaction(async client => {
+      const user = (await client.query<{ id: string }>(`
+        INSERT INTO users (name, phone, password_hash, created_at, updated_at)
+        VALUES ('Historical owner', $1, $2, $3, $3) RETURNING id
+      `, [phone, await bcrypt.hash(legacyPassword, 4), base])).rows[0]!.id;
+      await client.query(`
+        INSERT INTO user_email_identities (user_id, display_email, normalized_email, state)
+        SELECT $1, email, lower(btrim(email)), 'pending' FROM commercial_access_requests WHERE id=$2
+      `, [user, completed.requestId]);
+      const organization = (await client.query<{ id: string }>(`
+        INSERT INTO organizations (name, type, theme_mode, theme_primary_color, created_at, updated_at)
+        VALUES ('Historical company', 'clinic', 'light', '#4F46E5', $1, $1) RETURNING id
+      `, [base])).rows[0]!.id;
+      await client.query(`
+        WITH branch AS (
+          INSERT INTO branches (organization_id, name, code, status, timezone, created_at, updated_at)
+          VALUES ($1, 'Main', 'main', 'active', 'Asia/Kolkata', $3, $3) RETURNING id
+        ), membership AS (
+          INSERT INTO memberships (user_id, organization_id, role, status, created_at, updated_at)
+          VALUES ($2, $1, 'owner', 'active', $3, $3) RETURNING id
+        )
+        INSERT INTO membership_branch_assignments (membership_id, branch_id, organization_id)
+        SELECT membership.id, branch.id, $1 FROM membership CROSS JOIN branch
+      `, [organization, user, base]);
+      await client.query(`
+        WITH subscription AS (
+          INSERT INTO subscriptions (organization_id, plan_id, status, source, starts_at, current_period_ends_at,
+            billing_cycle, created_by_user_id, updated_by_user_id, created_at, updated_at)
+          SELECT $1, p.id, 'active', 'manual', a.starts_at, a.current_period_ends_at,
+            a.billing_cycle, a.finalized_by_user_id, a.finalized_by_user_id, $3, $3
+          FROM commercial_agreements a JOIN plans p ON p.key=a.selected_plan_key WHERE a.id=$2
+          RETURNING id, starts_at, current_period_ends_at
+        )
+        INSERT INTO subscription_add_ons (subscription_id, add_on_id, starts_at, ends_at)
+        SELECT s.id, ao.id, s.starts_at, s.current_period_ends_at
+        FROM subscription s CROSS JOIN add_ons ao WHERE ao.key='module-inventory'
+      `, [organization, completed.agreementId, base]);
+      await client.query(`
+        INSERT INTO organization_billing_profiles (organization_id, agreement_id, legal_name, contact_name, phone,
+          email, address_line_1, address_line_2, city, state, postal_code, gstin, created_at, updated_at)
+        SELECT $1, id, billing_legal_name, billing_contact_name, billing_phone, billing_email, billing_address_line_1,
+          billing_address_line_2, billing_city, billing_state, billing_postal_code, billing_gstin, $3, $3
+        FROM commercial_agreements WHERE id=$2
+      `, [organization, completed.agreementId, base]);
+      await client.query(`
+        UPDATE commercial_onboarding_invitations
+        SET consumed_at=clock_timestamp(), consumed_user_id=$2, consumed_organization_id=$3 WHERE id=$1
+      `, [completed.invitationId, user, organization]);
+      await client.query(`
+        UPDATE commercial_agreements SET organization_id=$2, status='activated', activated_at=$3, updated_at=$3
+        WHERE id=$1
+      `, [completed.agreementId, organization, base]);
+      await client.query("UPDATE commercial_access_requests SET status='activated',updated_at=$2 WHERE id=$1",
+        [completed.requestId, base]);
+      await client.query(`
+        INSERT INTO commercial_activation_events (agreement_id, actor_user_id, action, details, occurred_at)
+        VALUES ($1,$2,'onboarding_completed','{}',$4), ($1,$3,'organization_provisioned','{}',$4),
+          ($1,$3,'subscription_activated','{}',$4)
+      `, [completed.agreementId, user, operatorId, base]);
+      return { user, organization };
+    });
+    const snapshot = async () => Promise.all([
+      'commercial_access_requests', 'commercial_agreements', 'manual_commercial_payments',
+      'commercial_onboarding_invitations', 'commercial_access_request_events', 'commercial_activation_events',
+      'users', 'organizations', 'branches', 'memberships', 'subscriptions', 'user_email_identities', 'organization_billing_profiles',
+      'membership_branch_assignments', 'subscription_add_ons',
+    ].map(async table => (await database.query(
+      'SELECT to_jsonb(t) AS row FROM public.' + table + ' t ORDER BY to_jsonb(t)::text',
+    )).rows));
+    const before = await snapshot();
+    const ledgerBefore = (await database.query('SELECT * FROM schema_migrations ORDER BY name')).rows;
+    await migrate(database);
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual((await database.query("SELECT * FROM schema_migrations WHERE name < '023' ORDER BY name")).rows, ledgerBefore);
+    assert.deepEqual((await getMigrationStatus(database)).map(({ state }) => state), Array(23).fill('applied'));
+    const auth = createAuthService({
+      identities: new PostgresIdentityRepository(database, createEntitlementService(commercialRepository, () => base)),
+      sessions: createRefreshSessionManager({ repository: new PostgresSessionRepository(database),
+        getHashSecret: () => 'synthetic legacy refresh secret' }),
+      verifyPassword: bcrypt.compare,
+      signAccessToken: () => 'synthetic access',
+    });
+    const login = await auth.login({ phone, password: legacyPassword });
+    assert.equal(login.response.userId, historical.user);
+    assert.equal(login.response.organizationId, historical.organization);
+    await assert.rejects(service.inspectOnboarding(completed.handoff), /invalid, expired, used, or revoked/);
+    await service.inspectOnboarding(pending.handoff);
+    await assert.rejects(service.completeOnboarding(pending.handoff, legacyPassword, 'Asia/Kolkata'),
+      /invalid, expired, used, or revoked/);
+    assert.equal((await service.getAgreement(pending.requestId, operatorId)).agreement.organizationId, null);
+    const proof = await requestMailbox(pending.handoff);
+    assert.equal((await database.query('SELECT count(*)::text AS count FROM commercial_owner_mailbox_challenges')).rows[0]?.count, '1');
+    await service.completeOnboarding(proof, 'synthetic upgraded password', 'Asia/Kolkata');
+    assert.equal((await service.getAgreement(pending.requestId, operatorId)).agreement.status, 'activated');
   });
 
   let mainRequestId = '';
@@ -299,15 +436,69 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
     await assert.rejects(service.inspectOnboarding('Z'.repeat(43)), /invalid, expired, used, or revoked/);
   });
 
+  await context.test('mailbox failures, cooldown and expired replacements keep provisioning closed', async () => {
+    const counts = async () => (await database.query(
+      'SELECT (SELECT count(*) FROM users)::text AS users, (SELECT count(*) FROM memberships)::text AS memberships',
+    )).rows[0];
+    const before = await counts();
+    capture.fail = true;
+    const generic = service.requestMailboxSetup(activeRawToken);
+    await service.awaitPendingDeliveries();
+    capture.fail = false;
+    assert.deepEqual(service.requestMailboxSetup('Z'.repeat(43)), generic);
+    await service.awaitPendingDeliveries();
+    const rows = await database.query(`
+      SELECT c.id, c.revoked_at FROM commercial_owner_mailbox_challenges c
+      JOIN commercial_onboarding_invitations i ON i.id=c.invitation_id WHERE i.token_hash=$1
+    `, [sha256(activeRawToken)]);
+    assert.equal(rows.rowCount, 1);
+    assert.ok(rows.rows[0]?.revoked_at);
+    const captured = capture.messages.length;
+    service.requestMailboxSetup(activeRawToken);
+    await service.awaitPendingDeliveries();
+    assert.equal(capture.messages.length, captured);
+    await database.query("UPDATE commercial_owner_mailbox_challenges SET created_at = created_at - interval '2 minutes' WHERE id=$1",
+      [rows.rows[0]!.id]);
+
+    const expired = await requestMailbox(activeRawToken);
+    const hash = sha256(expired);
+    await database.query("UPDATE commercial_owner_mailbox_challenges SET created_at=now()-interval '35 minutes', expires_at=now()-interval '5 minutes' WHERE secret_hash=$1", [hash]);
+    await assert.rejects(service.inspectMailbox(expired), /invalid, expired, used, or revoked/);
+    await assert.rejects(service.completeOnboarding(expired, 'synthetic-password', 'Asia/Kolkata'), /invalid, expired, used, or revoked/);
+    const replaced = await requestMailbox(activeRawToken);
+    await assert.rejects(service.inspectMailbox(expired), /invalid, expired, used, or revoked/);
+    assert.ok((await database.query('SELECT revoked_at FROM commercial_owner_mailbox_challenges WHERE secret_hash=$1', [hash])).rows[0]?.revoked_at);
+    await service.inspectMailbox(replaced);
+    await assert.rejects(database.query(`
+      INSERT INTO commercial_owner_mailbox_challenges (invitation_id, normalized_email, secret_hash, created_at, expires_at)
+      SELECT invitation_id, normalized_email, repeat('a', 64), created_at, expires_at
+      FROM commercial_owner_mailbox_challenges WHERE secret_hash=$1
+    `, [sha256(replaced)]), /duplicate key/);
+    await database.query("UPDATE commercial_owner_mailbox_challenges SET created_at=created_at-interval '2 minutes' WHERE secret_hash=$1", [sha256(replaced)]);
+    assert.deepEqual(await counts(), before);
+  });
+
   let activatedOrganizationId = '';
+  let activatedOwnerId = '';
+  let originalOwnerEmail = '';
   await context.test('concurrent redemption provisions exactly one tenant and activates canonical entitlements', async () => {
     const password = 'customer-password-2026';
+    const before = (await database.query('SELECT count(*)::text AS count FROM memberships')).rows[0];
+    await assert.rejects(service.completeOnboarding(activeRawToken, password, 'Asia/Kolkata'), /invalid, expired, used, or revoked/);
+    const mailboxToken = await requestMailbox(activeRawToken);
+    const ownerEmail = capture.messages.at(-1)!.to;
+    originalOwnerEmail = ownerEmail;
+    assert.deepEqual((await database.query('SELECT count(*)::text AS count FROM memberships')).rows[0], before);
+    assert.equal((await database.query('SELECT 1 FROM user_email_identities WHERE normalized_email=$1', [ownerEmail])).rowCount, 0);
+    const sessionCount = (await database.query('SELECT count(*)::text AS count FROM auth_sessions')).rows[0];
     const results = await Promise.allSettled([
-      service.completeOnboarding(activeRawToken, password, 'Asia/Kolkata'),
-      service.completeOnboarding(activeRawToken, password, 'Asia/Kolkata'),
+      service.completeOnboarding(mailboxToken, password, 'Asia/Kolkata'),
+      service.completeOnboarding(mailboxToken, password, 'Asia/Kolkata'),
     ]);
     assert.equal(results.filter(({ status }) => status === 'fulfilled').length, 1);
     assert.equal(results.filter(({ status }) => status === 'rejected').length, 1);
+    assert.deepEqual((await database.query('SELECT count(*)::text AS count FROM auth_sessions')).rows[0], sessionCount);
+    await assert.rejects(service.inspectMailbox(mailboxToken), /invalid, expired, used, or revoked/);
     await assert.rejects(
       service.inspectOnboarding(activeRawToken),
       /invalid, expired, used, or revoked/,
@@ -346,15 +537,19 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
       assignments: '1', profiles: '1', subscriptions: '1', add_ons: '1',
     });
     const identity = await database.query<{
-      phone: string; password_hash: string; platform_role: string | null; role: string; timezone: string;
+      phone: string | null; contact_phone: string; password_hash: string; platform_role: string | null; role: string; timezone: string;
     }>(`
-      SELECT u.phone, u.password_hash, u.platform_role, m.role, b.timezone
+      SELECT u.phone, u.contact_phone, u.password_hash, u.platform_role, m.role, b.timezone
       FROM users u JOIN memberships m ON m.user_id = u.id
       JOIN membership_branch_assignments mba ON mba.membership_id = m.id
       JOIN branches b ON b.id = mba.branch_id
       WHERE m.organization_id = $1
     `, [activatedOrganizationId]);
     assert.equal(identity.rows[0]?.platform_role, null);
+    assert.equal(identity.rows[0]?.phone, null);
+    assert.match(identity.rows[0]!.contact_phone, /^\+91/);
+    const mailbox = (await database.query('SELECT normalized_email, state FROM user_email_identities WHERE normalized_email=$1', [ownerEmail])).rows[0];
+    assert.deepEqual(mailbox, { normalized_email: ownerEmail, state: 'verified' });
     assert.equal(identity.rows[0]?.role, 'owner');
     assert.equal(identity.rows[0]?.timezone, 'Asia/Kolkata');
     assert.notEqual(identity.rows[0]?.password_hash, password);
@@ -414,11 +609,91 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
       verifyPassword: bcrypt.compare,
       signAccessToken: () => 'test-access-token',
     });
-    const login = await auth.login({ phone: identity.rows[0]!.phone, password });
+    await assert.rejects(auth.login({ phone: identity.rows[0]!.contact_phone, password }), /Invalid credentials/);
+    const login = await auth.login({ identifier: ownerEmail, password });
     assert.equal(login.response.organizationId, activatedOrganizationId);
+    activatedOwnerId = login.response.userId;
     assert.equal(login.response.platformOperator, false);
     const refreshed = await auth.refresh(login.refreshCredential);
     assert.equal(refreshed.response.organizationId, activatedOrganizationId);
+  });
+
+  await context.test('concurrent issuance and parent replacement or revocation close outstanding mailbox proof', async () => {
+    const invitation = await settledHandoff();
+    const before = capture.messages.length;
+    service.requestMailboxSetup(invitation.handoff);
+    service.requestMailboxSetup(invitation.handoff);
+    await service.awaitPendingDeliveries();
+    const issued = capture.messages.slice(before);
+    assert.equal(issued.length, 1);
+    const first = new URLSearchParams(new URL(issued[0]!.url).hash.slice(1)).get('mailbox')!;
+    const count = (await database.query('SELECT count(*)::text AS count FROM commercial_owner_mailbox_challenges WHERE invitation_id=$1',
+      [invitation.invitationId])).rows[0]?.count;
+    assert.equal(count, '1');
+    const replacement = await service.issueInvitation(invitation.agreementId, operatorId);
+    await assert.rejects(service.inspectMailbox(first), /invalid, expired, used, or revoked/);
+    await assert.rejects(service.completeOnboarding(first, 'synthetic-password', 'Asia/Kolkata'), /invalid, expired, used, or revoked/);
+    assert.ok((await database.query('SELECT revoked_at FROM commercial_owner_mailbox_challenges WHERE secret_hash=$1', [sha256(first)])).rows[0]?.revoked_at);
+
+    const newHandoff = new URLSearchParams(replacement.onboardingPath.split('#')[1]).get('token')!;
+    service.requestMailboxSetup(newHandoff);
+    await service.awaitPendingDeliveries();
+    assert.equal(capture.messages.length, before + 1, 'replacement must retain the destination cooldown');
+    await database.query("UPDATE commercial_owner_mailbox_challenges SET created_at=created_at-interval '2 minutes' WHERE secret_hash=$1", [sha256(first)]);
+    const second = await requestMailbox(newHandoff);
+    await service.revokeInvitation(invitation.agreementId, replacement.invitation.id, operatorId, 'Synthetic operator revocation');
+    await assert.rejects(service.inspectMailbox(second), /invalid, expired, used, or revoked/);
+    await assert.rejects(service.completeOnboarding(second, 'synthetic-password', 'Asia/Kolkata'), /invalid, expired, used, or revoked/);
+    assert.ok((await database.query('SELECT revoked_at FROM commercial_owner_mailbox_challenges WHERE secret_hash=$1', [sha256(second)])).rows[0]?.revoked_at);
+  });
+
+  await context.test('count-only recovery accepts populated enrollment history and later mailbox replacement', async () => {
+    assert.ok(activatedOwnerId && originalOwnerEmail);
+    const expiredInvite = await settledHandoff();
+    const expired = await requestMailbox(expiredInvite.handoff);
+    await database.query(`
+      UPDATE commercial_owner_mailbox_challenges
+      SET created_at=clock_timestamp()-interval '40 minutes', expires_at=clock_timestamp()-interval '10 minutes'
+      WHERE secret_hash=$1
+    `, [sha256(expired)]);
+    await assert.rejects(service.inspectMailbox(expired), /invalid, expired, used, or revoked/);
+    const states = (await database.query(`
+      SELECT count(*) FILTER (WHERE c.consumed_at IS NOT NULL)::int AS consumed,
+        count(*) FILTER (WHERE c.revoked_at IS NOT NULL AND i.revoked_at IS NULL)::int AS replaced,
+        count(*) FILTER (WHERE c.expires_at <= clock_timestamp() AND c.revoked_at IS NULL AND c.consumed_at IS NULL)::int AS expired,
+        count(*) FILTER (WHERE c.revoked_at IS NOT NULL AND i.revoked_at IS NOT NULL)::int AS parent_revoked
+      FROM commercial_owner_mailbox_challenges c JOIN commercial_onboarding_invitations i ON i.id=c.invitation_id
+    `)).rows[0]!;
+    for (const count of Object.values(states)) assert.ok(count > 0);
+    const initial = await verifyRestoredDatabase(database);
+    assert.equal(initial.integrity.invalid_owner_mailbox_links, '0');
+
+    const identity = new IdentityAccountService(database, capture);
+    const replacement = 'replaced-workspace-owner@example.invalid';
+    await identity.proposeEmail(activatedOwnerId, replacement);
+    await identity.verifyEmail(capture.token('email_verification'));
+    const original = (await database.query(`
+      SELECT id,state,verified_at FROM user_email_identities WHERE user_id=$1 AND normalized_email=$2
+    `, [activatedOwnerId, originalOwnerEmail])).rows[0]!;
+    assert.equal(original.state, 'replaced');
+    assert.ok(original.verified_at);
+    assert.equal((await identity.emailState(activatedOwnerId)).verified, replacement);
+
+    const proof = await verifyRestoredDatabase(database);
+    assert.equal(proof.integrity.invalid_owner_mailbox_links, '0');
+    assert.equal(proof.counts.commercial_owner_mailbox_challenges, initial.counts.commercial_owner_mailbox_challenges);
+    for (const privateValue of [originalOwnerEmail, replacement, expired, sha256(expired)]) {
+      assert.equal(JSON.stringify(proof).includes(privateValue), false);
+    }
+    await database.query('UPDATE user_email_identities SET verified_at=NULL WHERE id=$1', [original.id]);
+    try { await assert.rejects(() => verifyRestoredDatabase(database), /integrity failures/); }
+    finally { await database.query('UPDATE user_email_identities SET verified_at=$2 WHERE id=$1', [original.id, original.verified_at]); }
+    await database.query('UPDATE commercial_owner_mailbox_challenges SET expires_at=expires_at+interval \'8 days\' WHERE secret_hash=$1', [sha256(expired)]);
+    try { await assert.rejects(() => verifyRestoredDatabase(database), /integrity failures/); }
+    finally {
+      await database.query('UPDATE commercial_owner_mailbox_challenges SET expires_at=expires_at-interval \'8 days\' WHERE secret_hash=$1', [sha256(expired)]);
+    }
+    await verifyRestoredDatabase(database);
   });
 
   await context.test('tenant billing is organization-scoped and exposes only factual commercial records', async () => {
@@ -440,12 +715,43 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
     const invitation = await service.issueInvitation(agreement.agreement.id, operatorId);
     const rawToken = new URLSearchParams(invitation.onboardingPath.split('#')[1]).get('token')!;
     await assert.rejects(
-      service.completeOnboarding(rawToken, 'existing-user-password', 'Asia/Kolkata'),
+      service.completeOnboarding(await requestMailbox(rawToken), 'existing-user-password', 'Asia/Kolkata'),
       /phone already belongs to an EkaVio user/,
     );
     const unchanged = await service.getAgreement(requestId, operatorId);
     assert.equal(unchanged.agreement.organizationId, null);
     assert.equal(unchanged.agreement.status, 'onboarding_pending');
+  });
+
+  await context.test('a normalized mailbox conflict leaves the existing identity and agreement untouched', async () => {
+    const mailbox = 'occupied-owner@example.invalid';
+    await database.query("INSERT INTO user_email_identities(user_id,display_email,normalized_email,state,verified_at) VALUES($1,$2,$2,'verified',now())", [tenantAdminId, mailbox]);
+    const requestId = await createRequest({ email: mailbox.toUpperCase() });
+    await approve(requestId);
+    const agreement = await service.finalizeAgreement(requestId, operatorId, agreementInput({
+      agreedTotalMinor: '0', adjustmentReason: 'Complimentary conflict test',
+    }));
+    const invitation = await service.issueInvitation(agreement.agreement.id, operatorId);
+    const handoff = new URLSearchParams(invitation.onboardingPath.split('#')[1]).get('token')!;
+    const token = await requestMailbox(handoff);
+    assert.equal(capture.messages.at(-1)?.to, mailbox);
+    const before = await tableCounts();
+    await assert.rejects(service.completeOnboarding(token, 'existing-owner-test-password', 'Asia/Kolkata'), /invalid, expired, used, or revoked/);
+    assert.equal((await service.getAgreement(requestId, operatorId)).agreement.organizationId, null);
+    assert.equal((await database.query('SELECT user_id FROM user_email_identities WHERE normalized_email=$1', [mailbox])).rows[0]?.user_id, tenantAdminId);
+    assert.equal((await database.query('SELECT password_hash FROM users WHERE id=$1', [tenantAdminId])).rows[0]?.password_hash, null);
+    await service.inspectMailbox(token);
+    assert.deepEqual(await tableCounts(), before);
+  });
+
+  await context.test('a missing approved mailbox blocks operator handoff issuance', async () => {
+    const requestId = await createRequest({ email: null });
+    await approve(requestId);
+    const agreement = await service.finalizeAgreement(requestId, operatorId, agreementInput({
+      agreedTotalMinor: '0', adjustmentReason: 'Complimentary missing address test',
+    }));
+    await assert.rejects(service.issueInvitation(agreement.agreement.id, operatorId), /approved owner email is required/);
+    assert.equal((await service.getAgreement(requestId, operatorId)).agreement.organizationId, null);
   });
 
   await context.test('a mid-transaction identity conflict rolls back every provisioning write', async () => {
@@ -457,9 +763,10 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
     }));
     const invitation = await service.issueInvitation(agreement.agreement.id, operatorId);
     const rawToken = new URLSearchParams(invitation.onboardingPath.split('#')[1]).get('token')!;
-    const before = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM organizations');
+    const before = await tableCounts();
+    const mailbox = await requestMailbox(rawToken);
     await assert.rejects(repository.completeOnboarding({
-      tokenHash: sha256(rawToken),
+      mailboxHash: sha256(mailbox),
       passwordHash: await bcrypt.hash('rollback-password', 4),
       timezone: 'Asia/Kolkata',
       now: base,
@@ -470,12 +777,49 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
         membership: 'eeeeeeeeeeeeeeeeeeeeeeee',
       },
     }));
-    const after = await database.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM organizations');
-    assert.equal(after.rows[0]?.count, before.rows[0]?.count);
+    assert.deepEqual(await tableCounts(), before);
     const unchanged = await service.getAgreement(requestId, operatorId);
     assert.equal(unchanged.agreement.organizationId, null);
     assert.equal(unchanged.agreement.status, 'onboarding_pending');
     assert.equal(unchanged.invitations[0]?.consumedAt, null);
+    await service.inspectMailbox(mailbox);
+  });
+
+  await context.test('proof expiry during final provisioning rolls back the enrollment', async () => {
+    const invitation = await settledHandoff();
+    const proof = await requestMailbox(invitation.handoff);
+    const before = await tableCounts();
+    // Let the proof survive initial validation, then expire it after provisioning writes begin.
+    // The test-only trigger and any effects are confined to this disposable fixture DB.
+    await database.query(`
+      CREATE FUNCTION test_expire_mailbox_before_subscription() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        UPDATE commercial_owner_mailbox_challenges SET expires_at=clock_timestamp()+interval '50 milliseconds'
+        WHERE id=(SELECT c.id FROM commercial_owner_mailbox_challenges c
+          JOIN commercial_onboarding_invitations i ON i.id=c.invitation_id
+          WHERE i.agreement_id=TG_ARGV[0]::uuid AND c.revoked_at IS NULL AND c.consumed_at IS NULL);
+        PERFORM pg_sleep(0.1);
+        RETURN NEW;
+      END $$;
+    `);
+    try {
+      assert.match(invitation.agreementId, /^[a-f0-9-]{36}$/);
+      await database.query(`CREATE TRIGGER test_expire_mailbox BEFORE INSERT ON subscriptions
+        FOR EACH ROW EXECUTE FUNCTION test_expire_mailbox_before_subscription('${invitation.agreementId}')`);
+      try {
+        await assert.rejects(service.completeOnboarding(proof, 'synthetic-password', 'Asia/Kolkata'), /invalid, expired, used, or revoked/);
+      } finally {
+        await database.query('DROP TRIGGER test_expire_mailbox ON subscriptions');
+      }
+    } finally {
+      await database.query('DROP FUNCTION test_expire_mailbox_before_subscription()');
+    }
+    assert.deepEqual(await tableCounts(), before);
+    const unchanged = await service.getAgreement(invitation.requestId, operatorId);
+    assert.equal(unchanged.agreement.status, 'onboarding_pending');
+    assert.equal(unchanged.agreement.organizationId, null);
+    assert.equal(unchanged.invitations[0]?.consumedAt, null);
+    await service.inspectMailbox(proof);
   });
 
   await context.test('append-only activation audit contains each material action without token or password data', async () => {

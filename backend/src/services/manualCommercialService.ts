@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
-import { requireNewPassword, normalizeEmail } from './identityPolicy.js';
+import type { EmailService } from './emailService.js';
+import { requireNewPassword } from './identityPolicy.js';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   generateLegacyMongoBranchId,
@@ -106,8 +107,7 @@ export interface OnboardingInspection {
 }
 
 export interface OnboardingProvisioningInput {
-  ownerEmail?: string;
-  tokenHash: string;
+  mailboxHash: string;
   passwordHash: string;
   timezone: string;
   now: Date;
@@ -150,7 +150,9 @@ export interface ManualCommercialRepository {
     actorUserId: string,
     reason: string,
   ): Promise<AgreementBundle>;
-  inspectInvitation(tokenHash: string, now: Date): Promise<OnboardingInspection>;
+  inspectInvitation(tokenHash: string, now: Date, mailbox?: boolean): Promise<OnboardingInspection>;
+  issueMailboxChallenge(handoffHash: string, secretHash: string): Promise<{ id: string; email: string } | null>;
+  revokeMailboxChallenge(id: string): Promise<void>;
   completeOnboarding(input: OnboardingProvisioningInput): Promise<{ businessName: string }>;
   getCustomerCommercialSummary(organizationId: string): Promise<CustomerCommercialSummary | null>;
 }
@@ -202,12 +204,30 @@ export const createManualCommercialService = (
     randomToken?: () => string;
     normalizePhone: (phone: string) => string;
     invitationLifetimeMs?: number;
+    email?: () => EmailService | undefined;
   },
 ) => {
   const now = options.now ?? (() => new Date());
   const hashPassword = options.hashPassword ?? ((password: string) => bcrypt.hash(password, 12));
   const randomToken = options.randomToken ?? (() => randomBytes(32).toString('base64url'));
   const invitationLifetimeMs = options.invitationLifetimeMs ?? 72 * 60 * 60 * 1000;
+
+  const deliveries = new Set<Promise<void>>();
+  const inspect = async (rawToken: string, mailbox: boolean) => {
+    const inspected = await repository.inspectInvitation(tokenHash(rawToken), now(), mailbox);
+    return {
+      businessName: inspected.businessName,
+      adminDisplayName: inspected.adminDisplayName,
+      subscription: {
+        billingCycle: inspected.billingCycle,
+        planName: inspected.planName,
+        addOnNames: inspected.addOnNames,
+        startsAt: inspected.periodStartsAt.toISOString(),
+        currentPeriodEndsAt: inspected.periodEndsAt.toISOString(),
+      },
+      expiresAt: inspected.expiresAt.toISOString(),
+    };
+  };
 
   return {
     async finalizeAgreement(
@@ -271,7 +291,7 @@ export const createManualCommercialService = (
           createdAt: invitation.createdAt.toISOString(),
         },
         onboardingPath: `/onboarding#token=${rawToken}`,
-        message: 'This link is shown once. Generate a replacement if lost.',
+        message: 'This link is shown once. It authorizes requesting an email setup link. Generate a replacement if lost.',
       };
     },
 
@@ -289,26 +309,39 @@ export const createManualCommercialService = (
       ));
     },
 
-    async inspectOnboarding(rawToken: string) {
-      const inspected = await repository.inspectInvitation(tokenHash(rawToken), now());
-      return {
-        businessName: inspected.businessName,
-        adminDisplayName: inspected.adminDisplayName,
-        subscription: {
-          billingCycle: inspected.billingCycle,
-          planName: inspected.planName,
-          addOnNames: inspected.addOnNames,
-          startsAt: inspected.periodStartsAt.toISOString(),
-          currentPeriodEndsAt: inspected.periodEndsAt.toISOString(),
-        },
-        expiresAt: inspected.expiresAt.toISOString(),
-      };
+    inspectOnboarding: (rawToken: string) => inspect(rawToken, false),
+    inspectMailbox: (rawToken: string) => inspect(rawToken, true),
+
+    requestMailboxSetup(handoff: string, injectedEmail?: EmailService) {
+      const email = injectedEmail ?? options.email?.();
+      if (email?.enabled && deliveries.size < 32) {
+        const delivery = (async () => {
+          const secret = randomBytes(32).toString('base64url');
+          const issued = await repository.issueMailboxChallenge(tokenHash(handoff), tokenHash(secret));
+          if (!issued) return;
+          try {
+            const url = new URL('/onboarding', email.publicUrl);
+            url.hash = new URLSearchParams({ mailbox: secret }).toString();
+            await email.send({ to: issued.email, purpose: 'commercial_owner_setup',
+              url: url.href, idempotencyKey: issued.id });
+          } catch {
+            await repository.revokeMailboxChallenge(issued.id);
+            console.warn('Commercial owner setup email delivery failed');
+          }
+        })().catch(() => { console.warn('Commercial owner setup request could not be processed'); });
+        deliveries.add(delivery);
+        void delivery.then(() => deliveries.delete(delivery));
+      }
+      return { message: 'If this invitation is eligible, a setup link will be sent to the approved email. Wait at least one minute before trying again.' };
     },
 
-    async completeOnboarding(rawToken: string, password: string, timezone: string, email?: string) {
+    async awaitPendingDeliveries() { await Promise.all(deliveries); },
+
+    async completeOnboarding(rawToken: string, password: string, timezone: string) {
+      const mailboxHash = tokenHash(rawToken);
+      await repository.inspectInvitation(mailboxHash, now(), true);
       const completed = await repository.completeOnboarding({
-        tokenHash: tokenHash(rawToken),
-        ...(email ? { ownerEmail: normalizeEmail(email) } : {}),
+        mailboxHash,
         passwordHash: await hashPassword(requireNewPassword(password)),
         timezone: requireTimezone(timezone),
         now: now(),
@@ -321,7 +354,7 @@ export const createManualCommercialService = (
       });
       return {
         businessName: completed.businessName,
-        message: 'Your EkaVio account is ready. Sign in with your phone number and password.',
+        message: 'Your EkaVio account is ready. Sign in with your verified email and password.',
       };
     },
 

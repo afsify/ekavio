@@ -52,7 +52,7 @@ test('Populated Task custom archive restores into isolated PostgreSQL 17 with un
     run(['pg_restore', '-U', user, '--no-owner', '--no-acl', '--exit-on-error', '--dbname', targetName], dump);
     const restored = await verifyRestoredDatabase(target);
     assert.deepEqual(restored.migrations, before.migrations); assert.deepEqual(restored.counts, before.counts);
-    assert.equal(restored.coverage.reviewedThrough, '022_email_first_identity.sql');
+    assert.equal(restored.coverage.reviewedThrough, '023_commercial_owner_mailbox_enrollment.sql');
     assert.equal(restored.counts.work_tasks, '2'); assert.equal(restored.counts.work_task_events, '4');
     assert.equal(restored.counts.work_task_commands, '4'); assert.ok(Object.values(restored.integrity).every(v => v === '0'));
     assert.equal((await new TaskService(target).detail(context, a.id)).status, 'completed');

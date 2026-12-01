@@ -336,6 +336,9 @@ test('manual activation routes preserve operator authorization and body-only pub
   assert.match(billingRoutes, /router\.use\(authenticate\)/);
   assert.ok((billingRoutes.match(/requirePlatformOperator/g) ?? []).length >= 8);
   assert.match(publicRoutes, /post\(\s*'\/onboarding\/inspect'/);
+  assert.match(publicRoutes, /post\(\s*'\/onboarding\/request-mailbox'/);
+  assert.match(publicRoutes, /post\(\s*'\/onboarding\/inspect-mailbox'/);
+  assert.match(schemas, /mailboxToken: onboardingToken/);
   assert.match(publicRoutes, /post\(\s*'\/onboarding\/complete'/);
   assert.doesNotMatch(publicRoutes, /get\(\s*'\/onboarding/);
   assert.match(schemas, /\.strict\(\)/);

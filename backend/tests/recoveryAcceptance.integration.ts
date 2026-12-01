@@ -8,7 +8,7 @@ import { PostgresDatabase } from '../src/postgres/database.js';
 import { migrate } from '../src/postgres/migrations.js';
 import { verifyRestoredDatabase } from '../src/postgres/restoreIntegrity.js';
 
-test('current recovery verifier fails closed on 022 schema and restored corruption', async t => {
+test('current recovery verifier fails closed on 023 schema and restored corruption', async t => {
   const url = new URL(process.env.POSTGRES_TEST_URL ?? '');
   assert.ok(['127.0.0.1', 'localhost', 'postgres'].includes(url.hostname) && url.pathname === '/postgres');
   const admin = new PostgresDatabase(url.href);
@@ -18,12 +18,12 @@ test('current recovery verifier fails closed on 022 schema and restored corrupti
   const db = new PostgresDatabase(url.href);
   try {
     await migrate(db);
-    await t.test('fresh latest schema reports 22 checksums and every new domain without row data', async () => {
+    await t.test('fresh latest schema reports 23 checksums and every new domain without row data', async () => {
       const proof = await verifyRestoredDatabase(db);
-      assert.equal(proof.migrations.applied, 22);
-      assert.equal(proof.migrations.expected, 22);
-      assert.equal(proof.coverage.contractVersion, 'id-01a-recovery-integrity-v2');
-      assert.equal(proof.coverage.reviewedThrough, '022_email_first_identity.sql');
+      assert.equal(proof.migrations.applied, 23);
+      assert.equal(proof.migrations.expected, 23);
+      assert.equal(proof.coverage.contractVersion, 'id-01b-recovery-integrity-v1');
+      assert.equal(proof.coverage.reviewedThrough, '023_commercial_owner_mailbox_enrollment.sql');
       assert.deepEqual(proof.coverage.additionalMigrations, []);
       for (const table of ['identity_challenges', 'organization_roles', 'custom_field_values',
         'user_notifications', 'crm_leads', 'purchase_receipts', 'hr_leave_requests', 'hr_shift_assignments',
@@ -58,6 +58,77 @@ test('current recovery verifier fails closed on 022 schema and restored corrupti
         await db.query(canonical);
       }
     });
+    await t.test('owner mailbox CHECKs must have canonical definitions and be validated on an empty table', async () => {
+      const table = 'public.commercial_owner_mailbox_challenges';
+      assert.equal((await db.query('SELECT count(*)::text AS count FROM ' + table)).rows[0]?.count, '0');
+      for (const name of ['owner_mailbox_normalized_email', 'owner_mailbox_secret_hash', 'owner_mailbox_lifecycle']) {
+        const { definition } = (await db.query<{ definition: string }>(
+          'SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid=$1::regclass AND conname=$2',
+          [table, name],
+        )).rows[0]!;
+        const drop = 'ALTER TABLE ' + table + ' DROP CONSTRAINT ' + name;
+        const add = 'ALTER TABLE ' + table + ' ADD CONSTRAINT ' + name + ' ';
+        await db.query(drop);
+        try {
+          await assert.rejects(() => verifyRestoredDatabase(db), /integrity failures/);
+          await db.query(add + definition + ' NOT VALID');
+          await assert.rejects(() => verifyRestoredDatabase(db), /integrity failures/);
+          await db.query(drop);
+          await db.query(add + 'CHECK (true)');
+          await assert.rejects(() => verifyRestoredDatabase(db), /integrity failures/);
+        } finally {
+          await db.query('ALTER TABLE ' + table + ' DROP CONSTRAINT IF EXISTS ' + name);
+          await db.query(add + definition);
+        }
+      }
+      await verifyRestoredDatabase(db);
+    });
+    await t.test('owner mailbox key columns, foreign-key rules and current-index shape are exact', async () => {
+      const table = 'public.commercial_owner_mailbox_challenges';
+      const replaceConstraint = async (name: string, alternatives: string[]) => {
+        const { definition } = (await db.query<{ definition: string }>(
+          'SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid=$1::regclass AND conname=$2',
+          [table, name],
+        )).rows[0]!;
+        const drop = 'ALTER TABLE ' + table + ' DROP CONSTRAINT ' + name;
+        const add = 'ALTER TABLE ' + table + ' ADD CONSTRAINT ' + name + ' ';
+        for (const alternative of alternatives) {
+          await db.query(drop);
+          try {
+            if (alternative) await db.query(add + alternative);
+            const expected = alternative.endsWith('NOT VALID') ? /foreign-key validation is incomplete/ : /integrity failures/;
+            await assert.rejects(() => verifyRestoredDatabase(db), expected);
+          } finally {
+            await db.query('ALTER TABLE ' + table + ' DROP CONSTRAINT IF EXISTS ' + name);
+            await db.query(add + definition);
+          }
+        }
+      };
+      await replaceConstraint('commercial_owner_mailbox_challenges_invitation_id_fkey', [
+        'FOREIGN KEY (id) REFERENCES public.commercial_onboarding_invitations (id) ON DELETE RESTRICT',
+        'FOREIGN KEY (invitation_id) REFERENCES public.users (id) ON DELETE RESTRICT',
+        'FOREIGN KEY (invitation_id) REFERENCES public.commercial_onboarding_invitations (id) ON DELETE CASCADE',
+        'FOREIGN KEY (invitation_id) REFERENCES public.commercial_onboarding_invitations (id) ON DELETE RESTRICT NOT VALID',
+      ]);
+      await replaceConstraint('commercial_owner_mailbox_challenges_pkey', ['', 'PRIMARY KEY (id, invitation_id)']);
+      await replaceConstraint('commercial_owner_mailbox_challenges_secret_hash_key', ['', 'UNIQUE (secret_hash, invitation_id)']);
+
+      const index = 'CREATE UNIQUE INDEX owner_mailbox_one_current ON ' + table;
+      const predicate = ' WHERE consumed_at IS NULL AND revoked_at IS NULL';
+      for (const alternative of ['', index + ' (invitation_id, normalized_email)' + predicate,
+        index + ' (invitation_id) INCLUDE (normalized_email)' + predicate,
+        index + ' (invitation_id) WHERE consumed_at IS NULL']) {
+        await db.query('DROP INDEX public.owner_mailbox_one_current');
+        try {
+          if (alternative) await db.query(alternative);
+          await assert.rejects(() => verifyRestoredDatabase(db), /integrity failures/);
+        } finally {
+          await db.query('DROP INDEX IF EXISTS public.owner_mailbox_one_current');
+          await db.query(index + ' (invitation_id)' + predicate);
+        }
+      }
+      await verifyRestoredDatabase(db);
+    });
     await t.test('restored email-only accounts require a verified mailbox', async () => {
       const id = randomUUID();
       await db.query("INSERT INTO users(id,name,created_at,updated_at) VALUES ($1,'Test',now(),now())", [id]);
@@ -66,8 +137,8 @@ test('current recovery verifier fails closed on 022 schema and restored corrupti
     });
     await t.test('a missing current migration cannot inherit historical recovery PASS', async () => {
       const row = (await db.query('DELETE FROM schema_migrations WHERE name=$1 RETURNING *',
-        ['022_email_first_identity.sql'])).rows[0]!;
-      try { await assert.rejects(() => verifyRestoredDatabase(db), /001 through 022/); }
+        ['023_commercial_owner_mailbox_enrollment.sql'])).rows[0]!;
+      try { await assert.rejects(() => verifyRestoredDatabase(db), /001 through 023/); }
       finally { await db.query('INSERT INTO schema_migrations(name,checksum,applied_at) VALUES($1,$2,$3)',
         [row.name, row.checksum, row.applied_at]); }
     });
@@ -122,14 +193,14 @@ test('current recovery verifier fails closed on 022 schema and restored corrupti
         for (const file of (await readdir('postgres/migrations')).filter(file => file.endsWith('.sql'))) {
           await copyFile(path.join('postgres/migrations', file), path.join(directory, file));
         }
-        await writeFile(path.join(directory, '023_acceptance_fixture.sql'), '-- Disposable future migration contract fixture\nSELECT 1;\n');
+        await writeFile(path.join(directory, '024_acceptance_fixture.sql'), '-- Disposable future migration contract fixture\nSELECT 1;\n');
         await assert.rejects(() => verifyRestoredDatabase(db, directory), /zero pending migrations/);
         await migrate(db, directory);
         const proof = await verifyRestoredDatabase(db, directory);
-        assert.equal(proof.migrations.applied, 23);
-        assert.equal(proof.migrations.expected, 23);
-        assert.equal(proof.coverage.reviewedThrough, '022_email_first_identity.sql');
-        assert.deepEqual(proof.coverage.additionalMigrations, ['023_acceptance_fixture.sql']);
+        assert.equal(proof.migrations.applied, 24);
+        assert.equal(proof.migrations.expected, 24);
+        assert.equal(proof.coverage.reviewedThrough, '023_commercial_owner_mailbox_enrollment.sql');
+        assert.deepEqual(proof.coverage.additionalMigrations, ['024_acceptance_fixture.sql']);
       } finally {
         const resolved = path.resolve(directory);
         assert.ok(resolved.startsWith(path.resolve(tmpdir()) + path.sep) && path.basename(resolved).startsWith('ekavio-v210-future-schema-'));

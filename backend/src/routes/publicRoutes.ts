@@ -1,3 +1,4 @@
+import type { EmailService } from '../services/emailService.js';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { publicCommercialHandlers } from '../controllers/publicCommercialController.js';
@@ -10,6 +11,7 @@ import { manualCommercialHandlers } from '../controllers/manualCommercialControl
 import {
   completeOnboardingSchema,
   inspectOnboardingSchema,
+  inspectOwnerMailboxSchema,
 } from '../schemas/manualCommercialSchemas.js';
 
 export const createAccessRequestRateLimiter = ({
@@ -26,6 +28,7 @@ export const createAccessRequestRateLimiter = ({
   },
 });
 
+export const createPublicRoutes = (email?: EmailService) => {
 const router = Router();
 const accessRequestLimiter = createAccessRequestRateLimiter();
 const onboardingLimiter = createAccessRequestRateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
@@ -42,6 +45,14 @@ router.post(
   validateRequest(publicAccessRequestSchema),
   publicCommercialHandlers.submitRequest,
 );
+router.use('/onboarding', (_request, response, next) => {
+  response.setHeader('Cache-Control', 'no-store');
+  next();
+});
+router.post('/onboarding/request-mailbox', onboardingLimiter, validateRequest(inspectOnboardingSchema),
+  (request, response) => manualCommercialHandlers.requestMailboxSetup(request, response, email));
+router.post('/onboarding/inspect-mailbox', onboardingLimiter, validateRequest(inspectOwnerMailboxSchema),
+  manualCommercialHandlers.inspectOwnerMailbox);
 router.post(
   '/onboarding/inspect',
   onboardingLimiter,
@@ -55,4 +66,5 @@ router.post(
   manualCommercialHandlers.completeOnboarding,
 );
 
-export default router;
+return router;
+};

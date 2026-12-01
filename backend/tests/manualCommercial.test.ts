@@ -69,13 +69,17 @@ test('payment schemas reject non-positive money, unknown methods, and sensitive 
 test('onboarding schemas accept body tokens only and require a strong customer password', () => {
   const token = 'a'.repeat(43);
   assert.equal(inspectOnboardingSchema.safeParse({ token }).success, true);
-  assert.equal(completeOnboardingSchema.safeParse({ token, password: 'twelve-chars!', timezone: 'Asia/Kolkata' }).success, true);
-  assert.equal(completeOnboardingSchema.safeParse({ token, password: 'short', timezone: 'Asia/Kolkata' }).success, false);
-  assert.equal(completeOnboardingSchema.safeParse({ token, password: 'twelve-chars!', timezone: 'Asia/Kolkata', phone: '999' }).success, false);
+  assert.equal(completeOnboardingSchema.safeParse({ mailboxToken: token, password: 'twelve-chars!', timezone: 'Asia/Kolkata' }).success, true);
+  assert.equal(completeOnboardingSchema.safeParse({ token, password: 'twelve-chars!', timezone: 'Asia/Kolkata' }).success, false);
+  assert.equal(completeOnboardingSchema.safeParse({ mailboxToken: token, password: 'short', timezone: 'Asia/Kolkata' }).success, false);
+  assert.equal(completeOnboardingSchema.safeParse({ mailboxToken: token, password: 'twelve-chars!', timezone: 'Asia/Kolkata', email: 'alternate@example.invalid' }).success, false);
 });
 
 class TokenRepository implements ManualCommercialRepository {
   public storedHash = '';
+  public proofHash = '';
+  public revokedChallenge: string | undefined;
+  public validProof = true;
   public provisioning: OnboardingProvisioningInput | null = null;
   private readonly invitation: OnboardingInvitationRecord = {
     id: 'd34602ba-f7e2-416f-8da9-b865f075ef0e',
@@ -100,7 +104,13 @@ class TokenRepository implements ManualCommercialRepository {
     return this.invitation;
   }
   public async revokeInvitation(): Promise<AgreementBundle> { throw new Error('not used'); }
-  public async inspectInvitation(tokenHash: string): Promise<OnboardingInspection> {
+  public async issueMailboxChallenge(_handoffHash: string, secretHash: string) {
+    this.proofHash = secretHash;
+    return { id: this.invitation.id, email: 'approved@example.invalid' };
+  }
+  public async revokeMailboxChallenge(id: string) { this.revokedChallenge = id; }
+  public async inspectInvitation(tokenHash: string, _now: Date, mailbox?: boolean): Promise<OnboardingInspection> {
+    if (mailbox && !this.validProof) throw new Error('Proof rejected');
     this.storedHash = tokenHash;
     return {
       businessName: 'Example Clinic', adminDisplayName: 'Clinic Owner', billingCycle: 'monthly',
@@ -135,6 +145,46 @@ test('invitation returns a one-time raw fragment token while persisting only its
   assert.equal(JSON.stringify(result).includes(repository.storedHash), false);
 });
 
+test('mailbox setup delivers only to the bound address and revokes failed delivery', async () => {
+  const repository = new TokenRepository();
+  const handoff = 'A'.repeat(43);
+  let captured: { to: string; url: string } | undefined;
+  let fail = false;
+  const service = createManualCommercialService(repository, {
+    normalizePhone: value => value,
+    email: () => ({ enabled: true, publicUrl: 'http://127.0.0.1:4175', async send(message) {
+      if (fail) throw new Error('Synthetic delivery failure');
+      captured = message;
+    } }),
+  });
+  const result = service.requestMailboxSetup(handoff);
+  await service.awaitPendingDeliveries();
+  assert.equal(captured?.to, 'approved@example.invalid');
+  const secret = new URLSearchParams(new URL(captured!.url).hash.slice(1)).get('mailbox');
+  assert.match(secret!, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(secret, handoff);
+  assert.match(repository.proofHash, /^[0-9a-f]{64}$/);
+  assert.equal(JSON.stringify(result).includes(secret!), false);
+  assert.equal(repository.provisioning, null);
+  fail = true;
+  assert.deepEqual(service.requestMailboxSetup(handoff), result);
+  await service.awaitPendingDeliveries();
+  assert.ok(repository.revokedChallenge);
+});
+
+test('missing mailbox proof is rejected before password hashing', async () => {
+  const repository = new TokenRepository();
+  repository.validProof = false;
+  let hashed = false;
+  const service = createManualCommercialService(repository, {
+    normalizePhone: value => value,
+    async hashPassword() { hashed = true; return 'unexpected'; },
+  });
+  await assert.rejects(service.completeOnboarding('A'.repeat(43), 'synthetic-password', 'Asia/Kolkata'), /Proof rejected/);
+  assert.equal(hashed, false);
+  assert.equal(repository.provisioning, null);
+});
+
 test('onboarding completion hashes the password and validates IANA timezone before persistence', async () => {
   const repository = new TokenRepository();
   const service = createManualCommercialService(repository, {
@@ -145,6 +195,7 @@ test('onboarding completion hashes the password and validates IANA timezone befo
   await service.completeOnboarding('A'.repeat(43), 'customer-password', 'Asia/Kolkata');
   assert.equal(repository.provisioning?.passwordHash, 'bcrypt-test-hash');
   assert.equal(JSON.stringify(repository.provisioning).includes('customer-password'), false);
+  assert.equal(repository.provisioning?.mailboxHash, repository.storedHash);
   await assert.rejects(
     service.completeOnboarding('A'.repeat(43), 'customer-password', 'Invalid/Timezone'),
     /valid IANA timezone/,
