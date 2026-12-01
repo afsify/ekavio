@@ -15,7 +15,7 @@ import { OperationForm } from '../../components/ui/OperationForm';
 import { BoundedDirectory } from '../../components/ui/BoundedDirectory';
 import { useOperationalScope } from '../../hooks/useOperationalContext';
 import { uncertainWrite } from '../../utils/mutationOutcome';
-interface Member {id:string;name:string;phone:string;email:string|null;role:string;roleName:string|null;customRoleId:string|null;membershipId:string;status:string;branchIds:string[];branchNames:string[];version:number;updated_at:string}
+interface Member {id:string;name:string;phone:string|null;email:string|null;role:string;roleName:string|null;customRoleId:string|null;membershipId:string;status:string;branchIds:string[];branchNames:string[];version:number;updated_at:string}
 export default function StaffAccessCards() { const scope=useOperationalScope();return <StaffDirectory key={JSON.stringify(scope)}/>; }
 function StaffDirectory() {
   const user=useAppStore(s=>s.user); const grants=user?.permissions??[]; const manage=grants.includes('staff.manage');

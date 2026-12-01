@@ -4,6 +4,9 @@ import { canonicalPhone, classifyIdentifier, passwordSchema, requirePhone } from
 import { createEmailService, loadEmailConfig, renderActionEmail } from '../src/services/emailService.js';
 import { loginSchema } from '../src/schemas/authSchemas.js';
 import { createAuthService, type IdentityRepository } from '../src/services/authService.js';
+import { IdentityAccountService } from '../src/services/identityAccountService.js';
+import { PostgresDatabase } from '../src/postgres/database.js';
+import { EmailCapture } from './helpers/emailCapture.js';
 import { readFile } from 'node:fs/promises';
 
 test('identity classification and phone normalization do not reinterpret international numbers', () => {
@@ -14,6 +17,19 @@ test('identity classification and phone normalization do not reinterpret interna
   assert.equal(canonicalPhone('call +44 20 7946 0018'), null);
   assert.throws(() => requirePhone('1001'));
 });
+test('contact updates normalize, reject invalid input, and clear only the caller contact field', async t => {
+  const db = new PostgresDatabase(() => { throw new Error('Unexpected database access'); });
+  const query = t.mock.method(db, 'query', async () => ({ rowCount: 1 }));
+  const service = new IdentityAccountService(db, new EmailCapture());
+  assert.deepEqual(await service.updateContactPhone('caller', '9876543210'), { contactPhone: '+919876543210' });
+  await assert.rejects(service.updateContactPhone('caller', 'not a phone'), /valid international/);
+  assert.deepEqual(await service.updateContactPhone('caller', null), { contactPhone: null });
+  assert.deepEqual(query.mock.calls.map(call => call.arguments), [
+    ['UPDATE users SET contact_phone=$2, updated_at=now() WHERE id=$1', ['caller', '+919876543210']],
+    ['UPDATE users SET contact_phone=$2, updated_at=now() WHERE id=$1', ['caller', null]],
+  ]);
+});
+
 test('new password policy rejects short and bcrypt-truncated values but no composition rule', () => {
   assert.equal(passwordSchema.safeParse('x'.repeat(12)).success, true);
   assert.equal(passwordSchema.safeParse('x'.repeat(11)).success, false);

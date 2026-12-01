@@ -8,7 +8,7 @@ import { PostgresDatabase } from '../src/postgres/database.js';
 import { migrate } from '../src/postgres/migrations.js';
 import { verifyRestoredDatabase } from '../src/postgres/restoreIntegrity.js';
 
-test('current recovery verifier fails closed on 021 schema and restored corruption', async t => {
+test('current recovery verifier fails closed on 022 schema and restored corruption', async t => {
   const url = new URL(process.env.POSTGRES_TEST_URL ?? '');
   assert.ok(['127.0.0.1', 'localhost', 'postgres'].includes(url.hostname) && url.pathname === '/postgres');
   const admin = new PostgresDatabase(url.href);
@@ -18,12 +18,12 @@ test('current recovery verifier fails closed on 021 schema and restored corrupti
   const db = new PostgresDatabase(url.href);
   try {
     await migrate(db);
-    await t.test('fresh latest schema reports 21 checksums and every new domain without row data', async () => {
+    await t.test('fresh latest schema reports 22 checksums and every new domain without row data', async () => {
       const proof = await verifyRestoredDatabase(db);
-      assert.equal(proof.migrations.applied, 21);
-      assert.equal(proof.migrations.expected, 21);
-      assert.equal(proof.coverage.contractVersion, 'v2-10-recovery-integrity-v1');
-      assert.equal(proof.coverage.reviewedThrough, '021_work_tasks.sql');
+      assert.equal(proof.migrations.applied, 22);
+      assert.equal(proof.migrations.expected, 22);
+      assert.equal(proof.coverage.contractVersion, 'id-01a-recovery-integrity-v2');
+      assert.equal(proof.coverage.reviewedThrough, '022_email_first_identity.sql');
       assert.deepEqual(proof.coverage.additionalMigrations, []);
       for (const table of ['identity_challenges', 'organization_roles', 'custom_field_values',
         'user_notifications', 'crm_leads', 'purchase_receipts', 'hr_leave_requests', 'hr_shift_assignments',
@@ -34,10 +34,40 @@ test('current recovery verifier fails closed on 021 schema and restored corrupti
       assert.ok(Object.keys(proof.integrity).some(key => key.startsWith('check:purchase_order_lines:')));
       assert.ok(Object.values(proof.integrity).every(value => value === '0'));
     });
+    await t.test('a lost contact column on an empty restored schema fails verification', async () => {
+      await db.query('ALTER TABLE users RENAME COLUMN contact_phone TO displaced_contact');
+      try { await assert.rejects(() => verifyRestoredDatabase(db), /integrity failures/); }
+      finally { await db.query('ALTER TABLE users RENAME COLUMN displaced_contact TO contact_phone'); }
+    });
+    await t.test('a missing, unvalidated or altered contact-phone CHECK fails on an empty schema', async () => {
+      assert.equal((await db.query('SELECT count(*)::text AS count FROM public.users')).rows[0]?.count, '0');
+      const drop = 'ALTER TABLE public.users DROP CONSTRAINT users_contact_phone_format';
+      const add = 'ALTER TABLE public.users ADD CONSTRAINT users_contact_phone_format CHECK';
+      const canonical = String.raw`${add} (contact_phone ~ '^\+[1-9][0-9]{6,14}$')`;
+      const verify = () => verifyRestoredDatabase(db);
+      await db.query(drop);
+      try {
+        await assert.rejects(verify, /domain-integrity failures/);
+        await db.query(canonical + ' NOT VALID');
+        await assert.rejects(verify, /domain-integrity failures/);
+        await db.query(drop);
+        await db.query(add + ' (contact_phone IS NULL OR length(contact_phone) > 0)');
+        await assert.rejects(verify, /domain-integrity failures/);
+      } finally {
+        await db.query('ALTER TABLE public.users DROP CONSTRAINT IF EXISTS users_contact_phone_format');
+        await db.query(canonical);
+      }
+    });
+    await t.test('restored email-only accounts require a verified mailbox', async () => {
+      const id = randomUUID();
+      await db.query("INSERT INTO users(id,name,created_at,updated_at) VALUES ($1,'Test',now(),now())", [id]);
+      try { await assert.rejects(() => verifyRestoredDatabase(db), /integrity failures/); }
+      finally { await db.query('DELETE FROM users WHERE id=$1', [id]); }
+    });
     await t.test('a missing current migration cannot inherit historical recovery PASS', async () => {
       const row = (await db.query('DELETE FROM schema_migrations WHERE name=$1 RETURNING *',
-        ['021_work_tasks.sql'])).rows[0]!;
-      try { await assert.rejects(() => verifyRestoredDatabase(db), /001 through 021/); }
+        ['022_email_first_identity.sql'])).rows[0]!;
+      try { await assert.rejects(() => verifyRestoredDatabase(db), /001 through 022/); }
       finally { await db.query('INSERT INTO schema_migrations(name,checksum,applied_at) VALUES($1,$2,$3)',
         [row.name, row.checksum, row.applied_at]); }
     });
@@ -92,14 +122,14 @@ test('current recovery verifier fails closed on 021 schema and restored corrupti
         for (const file of (await readdir('postgres/migrations')).filter(file => file.endsWith('.sql'))) {
           await copyFile(path.join('postgres/migrations', file), path.join(directory, file));
         }
-        await writeFile(path.join(directory, '022_acceptance_fixture.sql'), '-- Disposable future migration contract fixture\nSELECT 1;\n');
+        await writeFile(path.join(directory, '023_acceptance_fixture.sql'), '-- Disposable future migration contract fixture\nSELECT 1;\n');
         await assert.rejects(() => verifyRestoredDatabase(db, directory), /zero pending migrations/);
         await migrate(db, directory);
         const proof = await verifyRestoredDatabase(db, directory);
-        assert.equal(proof.migrations.applied, 22);
-        assert.equal(proof.migrations.expected, 22);
-        assert.equal(proof.coverage.reviewedThrough, '021_work_tasks.sql');
-        assert.deepEqual(proof.coverage.additionalMigrations, ['022_acceptance_fixture.sql']);
+        assert.equal(proof.migrations.applied, 23);
+        assert.equal(proof.migrations.expected, 23);
+        assert.equal(proof.coverage.reviewedThrough, '022_email_first_identity.sql');
+        assert.deepEqual(proof.coverage.additionalMigrations, ['023_acceptance_fixture.sql']);
       } finally {
         const resolved = path.resolve(directory);
         assert.ok(resolved.startsWith(path.resolve(tmpdir()) + path.sep) && path.basename(resolved).startsWith('ekavio-v210-future-schema-'));

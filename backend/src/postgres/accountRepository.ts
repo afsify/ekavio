@@ -109,7 +109,7 @@ export class PostgresAccountRepository implements AccountRepository {
 
   public async updateProfileName(userId: string | undefined, name: string): Promise<unknown | null> {
     if (!userId) return null;
-    const result = await this.database.query<{ id: string; name: string; phone: string }>(
+    const result = await this.database.query<{ id: string; name: string; phone: string | null }>(
       `UPDATE users SET name = $2, updated_at = NOW() WHERE id = $1
        RETURNING id, name, phone`,
       [asPostgresUserId(userId), name],

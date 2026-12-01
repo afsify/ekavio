@@ -19,7 +19,7 @@ interface AttendanceIdentityRow {
   id: string;
   legacy_mongo_id: string;
   name: string;
-  phone: string;
+  phone: string | null;
 }
 
 export class PostgresAttendanceIdentityResolver implements AttendanceIdentityResolver {

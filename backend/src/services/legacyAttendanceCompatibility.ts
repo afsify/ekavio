@@ -25,8 +25,8 @@ export interface AttendanceIdentity {
   requestedUserId: string;
   legacyMongoUserId: string;
   name: string;
-  phone: string;
-  displayUser: { _id: unknown; name: string; phone: string };
+  phone: string | null;
+  displayUser: { _id: unknown; name: string; phone: string | null };
 }
 
 export interface AttendanceIdentityResolver {

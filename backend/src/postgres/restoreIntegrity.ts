@@ -1,6 +1,9 @@
 import type { PostgresDatabase } from './database.js';
 import { getMigrationStatus } from './migrations.js';
 
+// Keep this independent of the restored CHECK definition. It is the 022 contract.
+const contactPhonePattern = String.raw`^\+[1-9][0-9]{6,14}$`;
+
 const requiredTables = Object.freeze({
   identity: [
     'users',
@@ -80,6 +83,7 @@ const expectedMigrations = Object.freeze([
   '019_suppliers_purchasing.sql',
   '020_hr_plus.sql',
   '021_work_tasks.sql',
+  '022_email_first_identity.sql',
 ] as const);
 
 const identifier = (value: string): string => `"${value.replaceAll('"', '""')}"`;
@@ -94,8 +98,9 @@ const countRows = async (database: PostgresDatabase, table: string): Promise<str
 const countIntegrityFailures = async (
   database: PostgresDatabase,
   sql: string,
+  parameters: readonly unknown[] = [],
 ): Promise<string> => {
-  const result = await database.query<{ count: string }>(sql);
+  const result = await database.query<{ count: string }>(sql, parameters);
   return result.rows[0]?.count ?? '0';
 };
 
@@ -118,7 +123,7 @@ const verifySnapshot = async (
     names.length < expectedMigrations.length ||
     expectedMigrations.some((name, index) => names[index] !== name)
   ) {
-    throw new Error('Restored database must include applied checksums 001 through 021 and zero pending migrations');
+    throw new Error('Restored database must include applied checksums 001 through 022 and zero pending migrations');
   }
 
   const tables = Object.values(requiredTables).flat();
@@ -141,6 +146,16 @@ const verifySnapshot = async (
   `);
   for (const { name } of catalogue.rows) counts[name] = await countRows(database, name);
   const integrity: Record<string, string> = {
+    missing_nullable_phone_columns: await countIntegrityFailures(database, `
+      SELECT (2 - count(*))::text AS count FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='users' AND column_name IN ('phone','contact_phone')
+        AND data_type='text' AND is_nullable='YES'
+    `),
+    email_only_users_without_verified_identity: await countIntegrityFailures(database, `
+      SELECT COUNT(*)::text AS count FROM users u WHERE u.phone IS NULL AND NOT EXISTS (
+        SELECT 1 FROM user_email_identities e WHERE e.user_id=u.id AND e.state='verified'
+      )
+    `),
     membership_orphans: await countIntegrityFailures(database, `
       SELECT COUNT(*)::TEXT AS count
       FROM memberships membership
@@ -203,6 +218,17 @@ const verifySnapshot = async (
     FROM pg_constraint c JOIN pg_class r ON r.oid=c.conrelid JOIN pg_namespace n ON n.oid=r.relnamespace
     WHERE c.contype='c' AND n.nspname='public' ORDER BY r.relname,c.conname
   `);
+  const contactPhoneCheck = checks.rows.find(check =>
+    check.table === 'users' && check.name === 'users_contact_phone_format');
+  // pg_get_expr deparses the canonical 022 CHECK with an explicit text cast.
+  integrity.invalid_contact_phone_constraint = contactPhoneCheck?.validated &&
+    contactPhoneCheck.expression === `(contact_phone ~ '${contactPhonePattern}'::text)` ? '0' : '1';
+  if (integrity.missing_nullable_phone_columns === '0') {
+    integrity.noncanonical_contact_phones = await countIntegrityFailures(database, `
+      SELECT COUNT(*)::text AS count FROM public.users
+      WHERE contact_phone IS NOT NULL AND contact_phone !~ $1
+    `, [contactPhonePattern]);
+  }
   // Accepted 012 deliberately retains NOT VALID checks for legacy audit facts.
   // Re-evaluate ALL actual rows here, including those constraints, without
   // mutating validation state or pretending the catalogue flag was validated.
@@ -314,8 +340,8 @@ const verifySnapshot = async (
   return {
     status: 'verified',
     coverage: {
-      contractVersion: 'v2-10-recovery-integrity-v1',
-      reviewedThrough: '021_work_tasks.sql',
+      contractVersion: 'id-01a-recovery-integrity-v2',
+      reviewedThrough: '022_email_first_identity.sql',
       // Later migrations are checksum/catalogue checked, not automatically
       // certified for their new domain-specific business invariants.
       additionalMigrations: names.slice(expectedMigrations.length),

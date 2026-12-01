@@ -41,7 +41,7 @@ test('identity email, recovery, invitations and preferences against disposable P
     await admin.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1', [databaseName]);
     await admin.query(`DROP DATABASE "${databaseName}"`); await admin.close();
   });
-  await t.test('zero to latest and idempotent rerun', async () => { await migrate(database); await migrate(database); assert.equal((await getMigrationStatus(database)).length, 21); });
+  await t.test('zero to latest and idempotent rerun', async () => { await migrate(database); await migrate(database); assert.equal((await getMigrationStatus(database)).length, 22); });
   await t.test('prior 001–012 upgrades without rewriting ambiguous legacy phones', async () => {
     const olderName = `ekavio_v208b_${randomUUID().replaceAll('-', '')}`;
     await admin.query(`CREATE DATABASE "${olderName}"`);
@@ -52,7 +52,17 @@ test('identity email, recovery, invitations and preferences against disposable P
       for (const name of (await readdir('postgres/migrations')).filter((name) => name.endsWith('.sql') && Number(name.slice(0,3)) <= 12)) await copyFile(path.join('postgres/migrations', name), path.join(directory, name));
       await migrate(older, directory);
       await older.query("INSERT INTO users(name,phone,created_at,updated_at) VALUES ('Legacy','1001',now(),now()),('Duplicate','1001',now(),now())");
-      await migrate(older); assert.equal((await older.query("SELECT count(*) FROM users WHERE phone='1001'")).rows[0].count, '2');
+      for (const name of (await readdir('postgres/migrations')).filter(name => name.endsWith('.sql') && Number(name.slice(0,3)) > 12 && Number(name.slice(0,3)) <= 21)) {
+        await copyFile(path.join('postgres/migrations', name), path.join(directory, name));
+      }
+      await migrate(older, directory);
+      const oldUsers = (await older.query("SELECT id,phone FROM users ORDER BY id")).rows;
+      const oldLedger = (await older.query('SELECT * FROM schema_migrations ORDER BY name')).rows;
+      assert.equal(oldLedger.length, 21);
+      await migrate(older);
+      assert.deepEqual((await older.query("SELECT id,phone FROM users WHERE contact_phone IS NULL ORDER BY id")).rows, oldUsers);
+      assert.deepEqual((await older.query("SELECT * FROM schema_migrations WHERE name < '022' ORDER BY name")).rows, oldLedger);
+      assert.equal((await older.query("SELECT count(*) FROM users WHERE phone='1001'")).rows[0].count, '2');
     } finally { await older.close(); await admin.query(`DROP DATABASE "${olderName}"`); await rm(directory, { recursive: true }); }
   });
   const password = randomUUID();
@@ -67,6 +77,66 @@ test('identity email, recovery, invitations and preferences against disposable P
   const key = randomUUID();
   const sessionManager = createRefreshSessionManager({ repository: new PostgresSessionRepository(database), getHashSecret: () => key });
   const auth = createAuthService({ identities, sessions: sessionManager, verifyPassword: bcrypt.compare, signAccessToken: () => 'memory-only-fixture' });
+  await t.test('verified email-only login, contact changes, rotation and recovery keep distinct authorities', async () => {
+    const id = randomUUID();
+    const mailbox = id + '@example.invalid';
+    const membership = randomUUID();
+    await database.query('INSERT INTO users(id,name,password_hash,created_at,updated_at) VALUES ($1,$2,$3,now(),now())',
+      [id, 'Synthetic email identity', await bcrypt.hash(password, 4)]);
+    await database.query("INSERT INTO memberships(id,user_id,organization_id,role,status,created_at,updated_at) VALUES ($1,$2,$3,'staff','active',now(),now())",
+      [membership, id, organizationId]);
+    await database.query('INSERT INTO membership_branch_assignments(membership_id,organization_id,branch_id) VALUES ($1,$2,$3)', [membership, organizationId, branchId]);
+    await service.proposeEmail(id, mailbox);
+    await assert.rejects(auth.login({ identifier: mailbox, password }), /Invalid credentials/);
+    await service.verifyEmail(capture.token('email_verification'));
+    const login = await auth.login({ identifier: mailbox.toUpperCase(), password });
+    assert.equal(login.response.user.phone, null);
+    assert.equal(login.response.userId, id);
+    assert.equal(login.response.platformOperator, false);
+    for (const contact of ['+919876543245', '+919876543246']) {
+      assert.deepEqual(await service.updateContactPhone(id, contact), { contactPhone: contact });
+      assert.equal((await database.query('SELECT contact_phone FROM users WHERE id=$1', [id])).rows[0].contact_phone, contact);
+      await assert.rejects(auth.login({ identifier: contact, password }), /Invalid credentials/);
+      const count = capture.messages.length;
+      assert.deepEqual(await service.forgotPassword(contact), await service.forgotPassword('missing@example.invalid'));
+      await service.awaitPendingDeliveries();
+      assert.equal(capture.messages.length, count);
+    }
+    const refreshed = await auth.refresh(login.refreshCredential);
+    assert.deepEqual(refreshed.response.user, login.response.user);
+    assert.equal(refreshed.response.platformOperator, false);
+    await assert.rejects(auth.refresh(login.refreshCredential));
+    await assert.rejects(service.updateContactPhone(id, 'invalid'));
+    assert.deepEqual(await service.updateContactPhone(id, null), { contactPhone: null });
+    await service.forgotPassword(mailbox);
+    await service.awaitPendingDeliveries();
+    assert.equal(capture.messages.at(-1)?.to, mailbox);
+    const nextPassword = randomUUID();
+    await service.resetPassword(capture.token('password_reset'), nextPassword);
+    await assert.rejects(auth.refresh(refreshed.refreshCredential));
+    assert.equal((await auth.login({ identifier: mailbox, password: nextPassword })).response.userId, id);
+  });
+  await t.test('concurrent normalized claims grant only one pending mailbox', async () => {
+    const mailbox = randomUUID() + '@example.invalid';
+    const ids = [randomUUID(), randomUUID()];
+    for (const id of ids) {
+      await database.transaction(async client => {
+        await client.query("INSERT INTO users(id,name,created_at,updated_at) VALUES ($1,'Claimant',now(),now())", [id]);
+        const initialMailbox = id + '@example.invalid';
+        await client.query("INSERT INTO user_email_identities(user_id,display_email,normalized_email,state,verified_at) VALUES ($1,$2,$2,'verified',now())",
+          [id, initialMailbox]);
+      });
+    }
+    const outcomes = await Promise.allSettled([
+      service.proposeEmail(ids[0]!, mailbox), service.proposeEmail(ids[1]!, mailbox.toUpperCase()),
+    ]);
+    assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
+    const rejected = outcomes.find(result => result.status === 'rejected');
+    assert.equal(rejected?.reason.message, 'This email cannot be used');
+    assert.equal((await identities.findByEmail(mailbox)).length, 0);
+    await service.verifyEmail(capture.token('email_verification'));
+    assert.equal((await identities.findByEmail(mailbox))[0]?.id, ids[outcomes.findIndex(result => result.status === 'fulfilled')]);
+  });
   const email = `${randomUUID()}@example.invalid`;
   const cool = async () => database.query("UPDATE identity_challenges SET created_at=LEAST(now()-interval '2 minutes',expires_at-interval '2 minutes') WHERE user_id=$1", [userId]);
   await t.test('phone and legacy phone body login share the password/session path', async () => {
@@ -260,6 +330,31 @@ test('identity email, recovery, invitations and preferences against disposable P
       const login=await fetch(`${base}/auth/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({identifier:replacement,password:newPassword})});
       assert.equal(login.status,200); const session=await login.json() as {accessToken:string};
       const headers={Authorization:`Bearer ${session.accessToken}`,'Content-Type':'application/json'};
+      const patchContact = (body: object, authHeaders: Record<string,string>) => fetch(base + '/auth/contact-phone', {
+        method: 'PUT', headers: { 'Content-Type':'application/json', ...authHeaders }, body: JSON.stringify(body),
+      });
+      const otherUserId = String(b.user.id);
+      const otherContact = '+442079460019';
+      await service.updateContactPhone(otherUserId, otherContact);
+      const readPhoneState = async () => (await database.query<{
+        id: string; phone: string | null; contact_phone: string | null;
+      }>('SELECT id, phone, contact_phone FROM public.users WHERE id IN ($1, $2) ORDER BY id',
+        [userId, otherUserId])).rows;
+      const before = await readPhoneState();
+      assert.equal(before.length, 2);
+      assert.deepEqual(before.find(row => row.id === userId),
+        { id: userId, phone: '+919876543210', contact_phone: null });
+      assert.deepEqual(before.find(row => row.id === otherUserId),
+        { id: otherUserId, phone: '+442079460018', contact_phone: otherContact });
+
+      const newContact = '+919876543249';
+      assert.equal((await patchContact({ contactPhone: newContact }, {})).status, 401);
+      assert.deepEqual(await readPhoneState(), before);
+      assert.equal((await patchContact({ contactPhone: newContact, userId: otherUserId }, headers)).status, 400);
+      assert.deepEqual(await readPhoneState(), before);
+      assert.equal((await patchContact({ contactPhone: newContact }, headers)).status, 200);
+      assert.deepEqual(await readPhoneState(), before.map(row =>
+        row.id === userId ? { ...row, contact_phone: newContact } : row));
       assert.equal((await fetch(`${base}/auth/email`,{headers})).status,200);
       assert.equal((await fetch(`${base}/auth/email`,{headers:{...headers,'x-tenant-id':String(b.user.tenantId)}})).status,403);
       assert.equal((await fetch(`${base}/staff/invitations`,{method:'POST',headers,body:JSON.stringify({name:'Unsafe',phone:'+919876543218',role:'owner',branchIds:[branchId]})})).status,400);

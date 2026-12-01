@@ -72,6 +72,14 @@ export class IdentityAccountService {
     if (!row || row.revoked_at || row.consumed_at || row.expires_at <= new Date()) throw invalidLink();
     return row;
   }
+  public async updateContactPhone(userId: string, input: string | null) {
+    const phone = input === null ? null : requirePhone(input);
+    const result = await this.database.query(
+      'UPDATE users SET contact_phone=$2, updated_at=now() WHERE id=$1', [userId, phone]);
+    if (result.rowCount !== 1) throw new AppError('Account unavailable', 404);
+    return { contactPhone: phone };
+  }
+
   public async emailState(userId: string) {
     const result = await this.database.query<{ id: string; display_email: string; state: string; verified_at: Date | null }>(
       "SELECT id,display_email,state,verified_at FROM user_email_identities WHERE user_id=$1 AND state <> 'replaced' ORDER BY state", [userId]);
