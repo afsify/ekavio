@@ -114,7 +114,7 @@
     "zod": "^4.4.3"
   },
   "overrides": {
-    "swagger-jsdoc": { "glob": "14.0.3" },
+    "swagger-jsdoc": { "glob": "14.0.6" },
     "eslint": { "minimatch": "11.0.3" },
     "@eslint/config-array": { "minimatch": "11.0.3" },
     "@typescript-eslint/typescript-estree": { "minimatch": "11.0.3" }
