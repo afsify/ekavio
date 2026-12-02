@@ -33,7 +33,7 @@ test('organization administration and RBAC against disposable PostgreSQL',async 
     const directory=await mkdtemp(path.join(tmpdir(),'ekavio-v208c-'));
     try{for(const file of (await readdir('postgres/migrations')).filter(f=>f.endsWith('.sql')&&Number(f.slice(0,3))<=13))await copyFile(path.join('postgres/migrations',file),path.join(directory,file));
       await migrate(db,directory);const before=(await db.query('SELECT name,checksum FROM schema_migrations ORDER BY name')).rows;
-      await migrate(db);await migrate(db);assert.equal((await getMigrationStatus(db)).length, 23);
+      await migrate(db);await migrate(db);assert.equal((await getMigrationStatus(db)).length, 24);
       assert.deepEqual((await db.query("SELECT name,checksum FROM schema_migrations WHERE name<'014' ORDER BY name")).rows,before);
     }finally{await rm(directory,{recursive:true});}
   });
@@ -80,9 +80,9 @@ test('organization administration and RBAC against disposable PostgreSQL',async 
     const invite=await identity.createInvitation(c,{name:'Must not overwrite identity',phone:'+919876540002',role:'staff',customRoleId:roleId,branchIds:[branch]});
     const raw=new URLSearchParams(new URL(invite.handoffUrl!).hash.slice(1)).get('token')!;
     assert.equal((await identity.inspectAction(raw,'staff_invitation') as {existingAccount:boolean}).existingAccount,true);
-    await assert.rejects(identity.acceptInvitation(raw,undefined,user),/different account/);
+    await assert.rejects(identity.acceptExistingInvitation(raw,user),/different account/);
     await assert.rejects(identity.acceptInvitation(raw,randomUUID()),/Sign in/);
-    await identity.acceptInvitation(raw,undefined,otherUser);await assert.rejects(identity.acceptInvitation(raw,undefined,otherUser));
+    await identity.acceptExistingInvitation(raw,otherUser);await assert.rejects(identity.acceptExistingInvitation(raw,otherUser));
     assert.deepEqual((await db.query('SELECT name,phone,password_hash,platform_role FROM users WHERE id=$1',[otherUser])).rows[0],before);
     member=(await db.query('SELECT id FROM memberships WHERE user_id=$1 AND organization_id=$2',[otherUser,org])).rows[0]!.id;
     assert.equal((await db.query('SELECT count(*) FROM users WHERE id=$1',[otherUser])).rows[0]!.count,'1');

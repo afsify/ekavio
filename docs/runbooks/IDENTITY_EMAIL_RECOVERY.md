@@ -79,27 +79,28 @@ recovery is deferred and must not bypass authentication.
 
 ## Staff handoff, replacement and revocation
 
-Authorized owners/admins use Staff → Invite staff: name, valid phone, optional email,
-built-in non-owner role and active same-organization branches. There is no password
-input. Email delivers directly; acceptance of that email-delivered secret proves
-mailbox control. Without email, show a no-store single-use link once to the admin
-for private handoff. Closing it removes it from component memory; it cannot be fetched.
+Authorized owners and administrators use Staff → Invite staff. Select a non-owner
+role and active in-organization branches. For new staff enter a name and email.
+The single-use link is sent to that mailbox. The recipient chooses a password,
+explicitly accepts and then signs in using the verified email. No password is
+chosen on the Staff screen.
 
-Links expire after 48 hours. Re-invite the same phone after 60 seconds to replace;
-the older challenge is revoked. Revoke pending invitations from Staff. Issuance is
-limited to 20 per organization per 15 minutes plus existing IP limits. Failed email
-delivery requires replacement after cooldown. Replacements keep old factual rows.
+For an existing account, use its verified email or unambiguous legacy sign-in
+phone. A phone-only invitation offers a one-time private handoff for that
+account. Closing the handoff removes it from component memory. The recipient
+signs in as the bound user and explicitly accepts. Existing passwords and email
+verification stay intact. Contact phone cannot match any account.
 
-Acceptance rechecks issuer authority and branches, creates a normal identity and
-active membership atomically and consumes the invitation. Existing identities fail
-closed, including if another account appears after issuance. Reuse never changes a
-password. Do not create a new guessed identity or manually edit membership/email
-rows to bypass this; safe authenticated existing-account linking is V2-08C work.
+Links expire after 48 hours. An administrator can revoke a pending invitation
+or replace it after 60 seconds using the same supported identifier. Replacement
+revokes the older credential. Issuance is limited to 20 per organization per
+15 minutes. An email delivery failure revokes the unused invitation and releases
+its reservation. Do not manually edit membership or email rows to resolve conflicts.
 
-Commercial owner onboarding through migration 022 retains an access-request email as pending.
-For the proposed mailbox-proven flow from migration 023, use the release and rollback
-controls in [ADR 0032](../adr/0032-commercial-owner-mailbox-enrollment.md). Existing
-phone-only historical/staging requests remain compatible and never gain operator status.
+Follow [ADR 0033](../adr/0033-staff-mailbox-enrollment.md) before migration 024
+cutover or rollback. Keep invitation creation and both redemption routes blocked
+on old revisions. Use [ADR 0032](../adr/0032-commercial-owner-mailbox-enrollment.md)
+for the separate commercial owner enrollment flow.
 
 ## Automated acceptance and retention
 

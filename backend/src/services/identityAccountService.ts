@@ -12,8 +12,8 @@ import { assertSeatCapacity, lockOrganizationSeats } from '../postgres/seatCapac
 
 type Purpose = Exclude<ActionEmail['purpose'], 'commercial_owner_setup'>;
 interface Challenge { id: string; purpose: Purpose; user_id: string | null; email_identity_id: string | null; invitation_id: string | null; expires_at: Date; consumed_at: Date | null; revoked_at: Date | null }
-interface Invitation { id: string; organization_id: string; actor_user_id: string; name: string; phone: string; email: string | null; role: 'admin' | 'manager' | 'hr' | 'staff'; custom_role_id: string|null; target_user_id: string|null; expires_at: Date; consumed_at: Date | null; revoked_at: Date | null; created_at: Date }
-export interface InvitationInput { name: string; phone: string; email?: string; role: Invitation['role']; customRoleId?: string|null; branchIds: string[] }
+interface Invitation { id: string; organization_id: string; actor_user_id: string; name: string; phone: string | null; email: string | null; role: 'admin' | 'manager' | 'hr' | 'staff'; custom_role_id: string|null; target_user_id: string|null; expires_at: Date; consumed_at: Date | null; revoked_at: Date | null; created_at: Date }
+export interface InvitationInput { name: string; phone?: string; email?: string; role: Invitation['role']; customRoleId?: string|null; branchIds: string[] }
 export interface Appearance { mode: 'light' | 'dark' | 'system'; primaryColor: string }
 const durations: Record<Purpose, number> = { email_verification: 24 * 3600000, password_reset: 30 * 60000, staff_invitation: 48 * 3600000 };
 const routes: Record<Purpose, string> = { email_verification: '/verify-email', password_reset: '/reset-password', staff_invitation: '/accept-invitation' };
@@ -50,7 +50,10 @@ export class IdentityAccountService {
           if (found.rows[0]) {
             await lockOrganizationSeats(client, found.rows[0].organization_id);
             const revoked = await client.query('UPDATE staff_invitations SET revoked_at=now() WHERE id=$1 AND consumed_at IS NULL AND revoked_at IS NULL RETURNING id', [invitation]);
-            if (revoked.rowCount) await this.audit(client, 'invitation.revoked', actor, invitation);
+            if (revoked.rowCount) {
+              await this.audit(client, 'invitation.revoked', actor, invitation);
+              if (actor) await adminEvent(client, found.rows[0].organization_id, actor, 'invitation.revoked', invitation);
+            }
             await client.query('UPDATE identity_challenges SET revoked_at=now() WHERE invitation_id=$1 AND consumed_at IS NULL AND revoked_at IS NULL', [invitation]);
           }
         }
@@ -183,7 +186,7 @@ export class IdentityAccountService {
       if (purpose !== 'staff_invitation') return { valid: true };
       const invitation = await client.query<Invitation & { organization_name: string }>(`SELECT i.*,o.name AS organization_name FROM staff_invitations i JOIN organizations o ON o.id=i.organization_id WHERE i.id=$1`, [row.invitation_id]);
       const value = invitation.rows[0];
-      if (!value || value.revoked_at || value.consumed_at || value.expires_at <= new Date()) throw invalidLink();
+      if (!value || value.revoked_at || value.consumed_at || value.expires_at <= new Date() || (!value.target_user_id && !value.email)) throw invalidLink();
       return { valid: true, organizationName: value.organization_name, name: value.name, role: value.role, existingAccount: Boolean(value.target_user_id) };
     });
   }
@@ -202,7 +205,7 @@ export class IdentityAccountService {
     return result.rows;
   }
   public async createInvitation(context: AuthorizationContext, input: InvitationInput) {
-    const phone = requirePhone(input.phone);
+    const phone = input.phone === undefined ? null : requirePhone(input.phone);
     const email = input.email ? normalizeEmail(input.email) : null;
     if (email) this.requireEmail();
     // Manual handoff must still use an operator-configured application origin.
@@ -214,23 +217,38 @@ export class IdentityAccountService {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`invitation-sender:${context.organizationId}`]);
       const volume = await client.query("SELECT count(*)::int AS count FROM staff_invitations WHERE organization_id=$1 AND created_at>now()-interval '15 minutes'", [context.organizationId]);
       if (Number(volume.rows[0]?.count) >= 20) throw new AppError('Too many invitations for this organization; try again later', 429);
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`identity-phone:${phone}`]);
-      const existing=await phoneUserIds(client,phone);
-      if(existing.length>1) throw new AppError('Ambiguous identity requires resolution',409);
-      const target=existing[0]??null;
-      const mail=email ? (await client.query<{user_id:string}>("SELECT user_id FROM user_email_identities WHERE normalized_email=$1 AND state <> 'replaced'",[email])).rows[0] : undefined;
-      if(mail && mail.user_id!==target) throw new AppError('Phone and email do not identify the same account',409);
+      if (phone) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`identity-phone:${phone}`]);
+      const phoneMatches = phone ? await phoneUserIds(client, phone) : [];
+      if (phoneMatches.length > 1) throw new AppError('Ambiguous identity requires resolution', 409);
+      const mail = email ? (await client.query<{ user_id: string; state: string }>(`
+        SELECT user_id, state FROM user_email_identities WHERE normalized_email=$1
+        ORDER BY (state <> 'replaced') DESC, created_at DESC LIMIT 1
+      `, [email])).rows[0] : undefined;
+      if (mail && mail.state !== 'verified') throw new AppError('Email cannot be used for this invitation', 409);
+      const phoneTarget = phoneMatches[0] ?? null;
+      const emailTarget = mail?.user_id ?? null;
+      if (phone && email && phoneTarget !== emailTarget && (phoneTarget || emailTarget)) {
+        throw new AppError('Phone and email do not identify the same account', 409);
+      }
+      const target = phoneTarget ?? emailTarget;
+      if (!target && !email) throw new AppError('Email is required for new staff accounts', 400);
       if(target && (await client.query('SELECT 1 FROM memberships WHERE user_id=$1 AND organization_id=$2',[target,context.organizationId])).rowCount) throw new AppError('Membership already exists; use staff lifecycle controls',409);
       const branches = await client.query<{ id: string }>("SELECT id FROM branches WHERE organization_id=$1 AND status='active' AND id=ANY($2::uuid[]) FOR SHARE", [context.organizationId, input.branchIds]);
       if (!input.branchIds.length || branches.rowCount !== input.branchIds.length) throw new AppError('Select active branches from this organization', 400);
-      const previous = await client.query<Invitation>('SELECT * FROM staff_invitations WHERE organization_id=$1 AND phone=$2 AND revoked_at IS NULL AND consumed_at IS NULL FOR UPDATE', [context.organizationId, phone]);
-      if (previous.rows.some((row) => row.created_at > new Date(Date.now() - 60000))) throw new AppError('Wait a minute before replacing an invitation', 429);
-      for (const row of previous.rows) {
+      const previous = await client.query<Invitation>(`
+        SELECT * FROM staff_invitations WHERE organization_id=$1 AND consumed_at IS NULL
+          AND (revoked_at IS NULL OR created_at > clock_timestamp()-interval '60 seconds')
+          AND (phone=$2 OR email=$3 OR target_user_id=$4) FOR UPDATE
+      `, [context.organizationId, phone, email, target]);
+      if (previous.rows.some(row => row.created_at > new Date(Date.now() - 60000))) {
+        throw new AppError('Wait a minute before replacing an invitation', 429);
+      }
+      for (const row of previous.rows.filter(row => !row.revoked_at)) {
         await client.query('UPDATE staff_invitations SET revoked_at=now() WHERE id=$1', [row.id]);
         await client.query('UPDATE identity_challenges SET revoked_at=now() WHERE invitation_id=$1 AND consumed_at IS NULL', [row.id]);
         await this.audit(client, 'invitation.replaced', context.userId, row.id);
       }
-      const invitation = await client.query<{ id: string }>(`INSERT INTO staff_invitations(organization_id,actor_user_id,name,phone,email,role,target_user_id,custom_role_id,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '48 hours') RETURNING id`, [context.organizationId, context.userId, input.name, phone, email, input.role,target,input.customRoleId??null]);
+      const invitation = await client.query<{ id: string }>(`INSERT INTO staff_invitations(organization_id,actor_user_id,name,phone,email,role,target_user_id,custom_role_id,expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now()+interval '48 hours') RETURNING id`, [context.organizationId, context.userId, input.name, target ? phone : null, email, input.role,target,input.customRoleId??null]);
       const id = invitation.rows[0]!.id;
       await assertSeatCapacity(this.database, client, context.organizationId);
       for (const branchId of input.branchIds) await client.query('INSERT INTO staff_invitation_branches(invitation_id,organization_id,branch_id) VALUES ($1,$2,$3)', [id, context.organizationId, branchId]);
@@ -255,11 +273,20 @@ export class IdentityAccountService {
       await adminEvent(client,context.organizationId,context.userId,'invitation.revoked',id);
     });
   }
-  public async acceptInvitation(raw: string, newPassword?: string, authenticatedUserId?: string): Promise<void> {
-    const inspection=await this.inspectAction(raw, 'staff_invitation');
-    const existing='existingAccount' in inspection && inspection.existingAccount;
-    if(existing && !authenticatedUserId) throw new AppError('Sign in to the invited existing account before accepting',401);
-    const hash = existing ? null : await bcrypt.hash(requireNewPassword(newPassword??''), 12);
+  public acceptInvitation(raw: string, newPassword: string): Promise<void> {
+    return this.redeemStaffInvitation(raw, { password: newPassword });
+  }
+
+  public acceptExistingInvitation(raw: string, userId: string): Promise<void> {
+    return this.redeemStaffInvitation(raw, { userId });
+  }
+
+  private async redeemStaffInvitation(raw: string, acceptance: { password: string } | { userId: string }): Promise<void> {
+    const inspection = await this.inspectAction(raw, 'staff_invitation');
+    const existing = 'existingAccount' in inspection && inspection.existingAccount;
+    if (existing && 'password' in acceptance) throw new AppError('Sign in to the invited existing account before accepting', 401);
+    if (!existing && 'userId' in acceptance) throw invalidLink();
+    const hash = 'password' in acceptance ? await bcrypt.hash(requireNewPassword(acceptance.password), 12) : null;
     await this.database.transaction(async (client) => {
       // Phone advisory lock precedes invitation lock, matching replacement order.
       const preliminary = await client.query<Invitation>(`SELECT i.* FROM staff_invitations i JOIN identity_challenges c ON c.invitation_id=i.id WHERE c.secret_hash=$1 AND c.purpose='staff_invitation'`, [hashActionSecret(raw)]);
@@ -267,27 +294,47 @@ export class IdentityAccountService {
       const pre=preliminary.rows[0];
       const actor=await lockAdministration(client,pre.actor_user_id,pre.organization_id,'staff.manage');
       assertGrant(actor,await assignmentPermissions(client,pre.organization_id,pre.role,pre.custom_role_id));
-      if(pre.target_user_id) {
-        if(pre.target_user_id!==authenticatedUserId) throw new AppError('Invitation belongs to a different account',403);
-      } else await lockNewPhone(client,pre.phone);
-      const challenge = await this.challenge(client, raw, 'staff_invitation');
-      const selected = await client.query<Invitation>('SELECT * FROM staff_invitations WHERE id=$1 FOR UPDATE', [challenge.invitation_id]);
+      if (pre.phone && !pre.target_user_id) await lockNewPhone(client, pre.phone);
+      const selected = await client.query<Invitation>('SELECT * FROM staff_invitations WHERE id=$1 FOR UPDATE', [pre.id]);
       const invite = selected.rows[0];
-      if (!invite || invite.revoked_at || invite.consumed_at || invite.expires_at <= new Date()) throw invalidLink();
+      const challenge = await this.challenge(client, raw, 'staff_invitation');
+      if (!invite || challenge.invitation_id !== invite.id || invite.revoked_at || invite.consumed_at || invite.expires_at <= new Date()) throw invalidLink();
+      if (invite.target_user_id) {
+        if (!('userId' in acceptance) || invite.target_user_id !== acceptance.userId) {
+          throw new AppError('Invitation belongs to a different account', 403);
+        }
+      } else if (!hash || !invite.email) throw invalidLink();
       await assertSeatCapacity(this.database, client, invite.organization_id);
       // Re-check issuer authority and assigned branches at acceptance, not only issuance.
       const branches = await client.query<{ branch_id: string; status: string }>('SELECT a.branch_id,b.status FROM staff_invitation_branches a JOIN branches b ON b.id=a.branch_id WHERE a.invitation_id=$1 FOR SHARE OF b', [invite.id]);
       if (!branches.rowCount || branches.rows.some((row) => row.status !== 'active')) throw invalidLink();
-      if (!invite.target_user_id && invite.email && (await client.query("SELECT 1 FROM user_email_identities WHERE normalized_email=$1 AND state <> 'replaced'", [invite.email])).rowCount) throw new AppError('Identity already exists; request a replacement invitation', 409);
-      const userId=invite.target_user_id ?? (await client.query<{ id: string }>('INSERT INTO users(legacy_mongo_id,name,phone,password_hash,platform_role,created_at,updated_at) VALUES ($1,$2,$3,$4,NULL,now(),now()) RETURNING id', [generateLegacyMongoUserId(), invite.name, invite.phone, hash])).rows[0]!.id;
-      // Possession of the email-delivered invitation proves mailbox control. Manual
-      // invitations have no email and therefore cannot grant verified email identity.
-      if (!invite.target_user_id && invite.email) await client.query("INSERT INTO user_email_identities(user_id,display_email,normalized_email,state,verified_at) VALUES ($1,$2,$2,'verified',now())", [userId, invite.email]);
+      let userId = invite.target_user_id;
+      if (!userId) {
+        if ((await client.query('SELECT 1 FROM user_email_identities WHERE normalized_email=$1 LIMIT 1', [invite.email])).rowCount) throw invalidLink();
+        userId = (await client.query<{ id: string }>(`
+          INSERT INTO users(legacy_mongo_id,name,phone,password_hash,platform_role,created_at,updated_at)
+          VALUES ($1,$2,NULL,$3,NULL,now(),now()) RETURNING id
+        `, [generateLegacyMongoUserId(), invite.name, hash])).rows[0]!.id;
+        const claim = await client.query(`
+          INSERT INTO user_email_identities(user_id,display_email,normalized_email,state,verified_at)
+          VALUES ($1,$2,$2,'verified',now())
+          ON CONFLICT (normalized_email) WHERE state <> 'replaced' DO NOTHING
+        `, [userId, invite.email]);
+        if (claim.rowCount !== 1) throw invalidLink();
+      }
       if((await client.query('SELECT 1 FROM memberships WHERE user_id=$1 AND organization_id=$2',[userId,invite.organization_id])).rowCount) throw new AppError('Membership already exists',409);
       const membership = await client.query<{ id: string }>("INSERT INTO memberships(legacy_mongo_id,user_id,organization_id,role,custom_role_id,status,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,'active',now(),now()) RETURNING id", [generateLegacyMongoMembershipId(), userId, invite.organization_id, invite.role,invite.custom_role_id]);
       for (const branch of branches.rows) await client.query('INSERT INTO membership_branch_assignments(membership_id,branch_id,organization_id) VALUES ($1,$2,$3)', [membership.rows[0]!.id, branch.branch_id, invite.organization_id]);
-      await client.query('UPDATE staff_invitations SET consumed_at=now() WHERE id=$1', [invite.id]);
-      await client.query('UPDATE identity_challenges SET consumed_at=now() WHERE id=$1', [challenge.id]);
+      const consumed = await client.query(`
+        WITH redeemed AS (
+          UPDATE staff_invitations SET consumed_at=clock_timestamp()
+          WHERE id=$1 AND expires_at>clock_timestamp()
+          RETURNING consumed_at
+        )
+        UPDATE identity_challenges SET consumed_at=redeemed.consumed_at FROM redeemed
+        WHERE id=$2 AND expires_at>redeemed.consumed_at
+      `, [invite.id, challenge.id]);
+      if (consumed.rowCount !== 1) throw invalidLink();
       await this.audit(client, 'invitation.accepted', userId, invite.id);
       await assertSeatCapacity(this.database, client, invite.organization_id);
       await adminEvent(client,invite.organization_id,userId,'invitation.accepted',invite.id);

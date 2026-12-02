@@ -20,18 +20,22 @@ const acceptUrl = '/auth/accept-invitation';
 const existingUrl = '/auth/accept-existing-invitation';
 const organization = 'Synthetic QA Organization';
 const invitedName = 'Synthetic QA Invitee';
-const valid = (existingAccount = false, name = invitedName) =>
-  ({ data: { data: { valid: true, organizationName: organization, name, existingAccount } } });
+const valid = (existingAccount = false, name = invitedName, organizationName = organization) =>
+  ({ data: { data: { valid: true, organizationName, name, existingAccount } } });
 const responseError = (message: string) => ({ isAxiosError: true, response: { data: { message } } });
 const accept = () => screen.getByRole('button', { name: /^Accept invitation$/ });
 const inspectOnly = () => expect(api.inspectAndAccept.mock.calls.every(([path]) => path === inspectUrl)).toBe(true);
 const password = () => screen.getByLabelText('New password');
 const confirmation = () => screen.getByLabelText('Confirm password');
 
-function renderAction(raw: string | null = token, action: 'invite' | 'forgot' | 'reset' | 'verify' = 'invite') {
+function mountAction(query: QueryClient, raw: string | null, action: 'invite' | 'forgot' | 'reset' | 'verify' = 'invite') {
   window.history.replaceState(null, '', '/accept-invitation' + (raw ? '#token=' + raw : ''));
+  return render(<StrictMode><QueryClientProvider client={query}><MemoryRouter><AccountActionPage action={action} /></MemoryRouter></QueryClientProvider></StrictMode>);
+}
+
+function renderAction(raw: string | null = token, action: 'invite' | 'forgot' | 'reset' | 'verify' = 'invite') {
   const query = new QueryClient();
-  render(<StrictMode><QueryClientProvider client={query}><MemoryRouter><AccountActionPage action={action} /></MemoryRouter></QueryClientProvider></StrictMode>);
+  mountAction(query, raw, action);
   return query;
 }
 
@@ -50,8 +54,8 @@ it('waits for a valid inspection, strips its fragment under StrictMode and keeps
   expect(screen.getByRole('status').textContent).toBe('Checking your invitation…');
   expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();
   expect(screen.queryByText(organization)).toBeNull();
-  expect(api.inspectAndAccept).toHaveBeenCalledWith(inspectUrl, { token, purpose: 'staff_invitation' });
-  expect(query.getQueryCache().getAll().map(entry => entry.queryKey)).toEqual([['account-action', 'invite', 0]]);
+  expect(api.inspectAndAccept).toHaveBeenCalledWith(inspectUrl, { token, purpose: 'staff_invitation' }, { signal: expect.any(AbortSignal) });
+  expect(query.getQueryCache().getAll().map(entry => entry.queryKey)).toEqual([['account-action', 'invite', 0, expect.any(String)]]);
   expect(localStorage.length).toBe(0);
   expect(sessionStorage.length).toBe(0);
   finish(valid());
@@ -61,8 +65,66 @@ it('waits for a valid inspection, strips its fragment under StrictMode and keeps
   inspectOnly();
 });
 
+it('aborts an unmounted invitation inspection and never reuses it for a new page', async () => {
+  let resolveA!: (response: ReturnType<typeof valid>) => void;
+  let resolveB!: (response: ReturnType<typeof valid>) => void;
+  const inspectionA = new Promise<ReturnType<typeof valid>>(resolve => { resolveA = resolve; });
+  const inspectionB = new Promise<ReturnType<typeof valid>>(resolve => { resolveB = resolve; });
+  api.inspectAndAccept.mockImplementation((path, body) => {
+    if (path === inspectUrl) return body.token === token ? inspectionA : inspectionB;
+    return Promise.resolve({ data: { data: { message: 'Account ready. Sign in.' } } });
+  });
+
+  const query = new QueryClient();
+  const first = mountAction(query, token);
+  await waitFor(() => expect(api.inspectAndAccept).toHaveBeenCalled());
+  const firstKey = query.getQueryCache().getAll().find(entry => entry.getObserversCount() > 0)!.queryKey;
+  const signal: AbortSignal = api.inspectAndAccept.mock.lastCall![2].signal;
+  const aborted = vi.fn();
+  signal.addEventListener('abort', aborted);
+  expect(signal.aborted).toBe(false);
+  expect(screen.getByRole('status').textContent).toBe('Checking your invitation…');
+
+  first.unmount();
+  const abortedOnUnmount = signal.aborted;
+  mountAction(query, replacementToken);
+  const secondKey = query.getQueryCache().getAll().find(entry => entry.getObserversCount() > 0)!.queryKey;
+  // Simulate a transport that delivers its response even after cancellation.
+  const oldResponse = valid(true, 'Invitation A recipient', 'Invitation A organization');
+  await act(async () => resolveA(oldResponse));
+  expect(query.getQueryData(secondKey)).toBeUndefined();
+  expect(screen.queryByText('Invitation A recipient')).toBeNull();
+  expect(screen.queryByText('Invitation A organization')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();
+  expect(abortedOnUnmount).toBe(true);
+  expect(aborted).toHaveBeenCalledTimes(1);
+  expect(secondKey).not.toEqual(firstKey);
+  expect(JSON.stringify([firstKey, secondKey])).not.toContain(token);
+  expect(JSON.stringify([firstKey, secondKey])).not.toContain(replacementToken);
+  expect(api.inspectAndAccept).toHaveBeenCalledWith(inspectUrl,
+    { token: replacementToken, purpose: 'staff_invitation' }, { signal: expect.any(AbortSignal) });
+  inspectOnly();
+
+  const newResponse = valid(false, 'Invitation B recipient', 'Invitation B organization');
+  await act(async () => resolveB(newResponse));
+  await screen.findByText('Invitation B organization');
+  expect(screen.getByText('Invitation B recipient')).toBeTruthy();
+  expect(screen.queryByText('Invitation A recipient')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Join with your existing account' })).toBeNull();
+  expect(accept().hasAttribute('disabled')).toBe(true);
+  const chosen = 'synthetic password for B';
+  fireEvent.change(password(), { target: { value: chosen } });
+  fireEvent.change(confirmation(), { target: { value: chosen } });
+  fireEvent.click(accept());
+  await screen.findByText('Account ready. Sign in.');
+  expect(api.inspectAndAccept.mock.calls.filter(([path]) => path === acceptUrl))
+    .toEqual([[acceptUrl, { token: replacementToken, password: chosen }]]);
+  expect(api.acceptExisting).not.toHaveBeenCalled();
+  expect(query.getMutationCache().getAll().map(entry => entry.state.variables)).toEqual([0]);
+});
+
 it('enforces minimum length, UTF-8 byte limit and matching confirmation, then accepts explicitly', async () => {
-  api.inspectAndAccept.mockResolvedValueOnce(valid()).mockResolvedValueOnce({ data: { data: { message: 'Account ready. Sign in.' } } });
+  api.inspectAndAccept.mockImplementation(async (path) => path === inspectUrl ? valid() : { data: { data: { message: 'Account ready. Sign in.' } } });
   renderAction();
   await screen.findByRole('heading', { name: 'Set up your account' });
   const field = password();
@@ -86,6 +148,7 @@ it('enforces minimum length, UTF-8 byte limit and matching confirmation, then ac
   fill(chosen);
   fireEvent.click(accept());
   await screen.findByText('Account ready. Sign in.');
+  screen.getByText(/verified email and new password/);
   expect(api.inspectAndAccept.mock.calls.filter(([p]) => p === acceptUrl)).toEqual([[acceptUrl, { token, password: chosen }]]);
   expect(api.acceptExisting).not.toHaveBeenCalled();
   expect(api.clearSession).not.toHaveBeenCalled();
@@ -120,9 +183,32 @@ it('uses only the authenticated endpoint, preserves wrong-account errors and wai
   expect(api.clearSession).not.toHaveBeenCalled();
   fireEvent.click(accept());
   await screen.findByText(/Organization joined/);
+  expect(screen.queryByText(/verified email and new password/)).toBeNull();
   expect(api.acceptExisting.mock.calls).toEqual([[existingUrl, { token }], [existingUrl, { token }]]);
   expect(api.clearSession).not.toHaveBeenCalled();
   inspectOnly();
+});
+
+it('keeps a replacement link open when an older acceptance finishes', async () => {
+  let complete!: (value: { data: { data: { message: string } } }) => void;
+  api.inspectAndAccept.mockImplementation((path, body) => path === inspectUrl
+    ? Promise.resolve(body.token === token ? valid() : valid(false, 'Replacement recipient'))
+    : new Promise(resolve => { complete = resolve; }));
+  renderAction();
+  await screen.findByText(invitedName);
+  fireEvent.change(password(), { target: { value: 'synthetic password' } });
+  fireEvent.change(confirmation(), { target: { value: 'synthetic password' } });
+  fireEvent.click(accept());
+  await screen.findByRole('button', { name: 'Please wait…' });
+  act(() => {
+    window.history.replaceState(null, '', '/accept-invitation#token=' + replacementToken);
+    window.dispatchEvent(new Event('hashchange'));
+  });
+  await screen.findByText('Replacement recipient');
+  await act(async () => complete({ data: { data: { message: 'Account ready. Sign in.' } } }));
+  expect(screen.queryByText('Account ready. Sign in.')).toBeNull();
+  expect(screen.getByText('Replacement recipient')).toBeTruthy();
+  expect(accept().hasAttribute('disabled')).toBe(true);
 });
 
 it('shows safe guidance when the token is missing without calling the server', () => {
@@ -153,7 +239,8 @@ async function renderAndFindAlert() {
 
 it('preserves an acceptance error and refuses duplicate submissions while pending', async () => {
   let reject!: (reason: unknown) => void;
-  api.inspectAndAccept.mockResolvedValueOnce(valid()).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  api.inspectAndAccept.mockImplementation((path) => path === inspectUrl
+    ? Promise.resolve(valid()) : new Promise((_, fail) => { reject = fail; }));
   renderAction();
   await screen.findByRole('heading', { name: 'Set up your account' });
   fireEvent.change(password(), { target: { value: 'a long synthetic passphrase' } });
@@ -168,7 +255,7 @@ it('preserves an acceptance error and refuses duplicate submissions while pendin
 });
 
 it('replaces the fragment and clears the previous invitation form without automatic acceptance', async () => {
-  api.inspectAndAccept.mockResolvedValueOnce(valid()).mockResolvedValueOnce(valid(false, 'New synthetic invitee'));
+  api.inspectAndAccept.mockImplementation(async (_path, body) => body.token === token ? valid() : valid(false, 'New synthetic invitee'));
   const query = renderAction();
   await screen.findByText(invitedName);
   fireEvent.change(password(), { target: { value: 'a long synthetic passphrase' } });
@@ -180,7 +267,7 @@ it('replaces the fragment and clears the previous invitation form without automa
   expect(screen.queryByText(invitedName)).toBeNull();
   expect((password() as HTMLInputElement).value).toBe('');
   expect(window.location.hash).toBe('');
-  await waitFor(() => expect(query.getQueryCache().getAll().map(x => x.queryKey)).toEqual([['account-action', 'invite', 1]]));
-  expect(api.inspectAndAccept).toHaveBeenLastCalledWith(inspectUrl, { token: replacementToken, purpose: 'staff_invitation' });
+  await waitFor(() => expect(query.getQueryCache().getAll().map(x => x.queryKey)).toEqual([['account-action', 'invite', 1, expect.any(String)]]));
+  expect(api.inspectAndAccept).toHaveBeenLastCalledWith(inspectUrl, { token: replacementToken, purpose: 'staff_invitation' }, { signal: expect.any(AbortSignal) });
   inspectOnly();
 });

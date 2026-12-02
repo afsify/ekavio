@@ -85,6 +85,7 @@ const expectedMigrations = Object.freeze([
   '021_work_tasks.sql',
   '022_email_first_identity.sql',
   '023_commercial_owner_mailbox_enrollment.sql',
+  '024_staff_mailbox_enrollment.sql',
 ] as const);
 
 const identifier = (value: string): string => `"${value.replaceAll('"', '""')}"`;
@@ -124,7 +125,7 @@ const verifySnapshot = async (
     names.length < expectedMigrations.length ||
     expectedMigrations.some((name, index) => names[index] !== name)
   ) {
-    throw new Error('Restored database must include applied checksums 001 through 023 and zero pending migrations');
+    throw new Error('Restored database must include applied checksums 001 through 024 and zero pending migrations');
   }
 
   const tables = Object.values(requiredTables).flat();
@@ -327,6 +328,57 @@ const verifySnapshot = async (
       ) THEN 0 ELSE 1 END
     )::text AS count
   `);
+  integrity.staff_invitation_schema_mismatches = await countIntegrityFailures(database, `
+    WITH invitation AS (SELECT 'public.staff_invitations'::regclass AS relation),
+    expected_indexes(name, column_name, predicate) AS (VALUES
+      ('staff_invitation_active_phone', 'phone', '((revoked_at IS NULL) AND (consumed_at IS NULL))'),
+      ('staff_invitation_active_email', 'email', '((email IS NOT NULL) AND (revoked_at IS NULL) AND (consumed_at IS NULL))')
+    )
+    SELECT (
+      CASE WHEN EXISTS (
+        SELECT 1 FROM pg_attribute a CROSS JOIN invitation s WHERE a.attrelid=s.relation
+          AND a.attname='phone' AND NOT a.attisdropped AND NOT a.attnotnull
+          AND format_type(a.atttypid,a.atttypmod)='character varying(32)'
+      ) THEN 0 ELSE 1 END
+      + CASE WHEN EXISTS (
+        SELECT 1 FROM pg_constraint c CROSS JOIN invitation s WHERE c.conrelid=s.relation
+          AND c.contype='c' AND c.conname='staff_invitation_open_identity'
+          AND c.convalidated AND NOT c.connoinherit AND coalesce(to_jsonb(c)->>'conenforced','true')='true'
+          AND pg_get_expr(c.conbin,c.conrelid) = $expr$((consumed_at IS NOT NULL) OR (revoked_at IS NOT NULL) OR (((email IS NOT NULL) OR ((target_user_id IS NOT NULL) AND (phone IS NOT NULL))) AND ((email IS NULL) OR (((email)::text = lower(btrim((email)::text))) AND ((email)::text ~ '^[^[:space:]@]+@[^[:space:]@]+$'::text)))))$expr$
+      ) THEN 0 ELSE 1 END
+      + (SELECT count(*) FROM expected_indexes expected WHERE NOT EXISTS (
+        SELECT 1 FROM pg_index i JOIN pg_class idx ON idx.oid=i.indexrelid
+        JOIN pg_am am ON am.oid=idx.relam AND am.amname='btree'
+        JOIN pg_opclass org_op ON org_op.oid=i.indclass[0] AND org_op.opcname='uuid_ops' AND org_op.opcdefault
+        JOIN pg_opclass field_op ON field_op.oid=i.indclass[1] AND field_op.opcname='text_ops' AND field_op.opcdefault
+        JOIN pg_attribute org ON org.attrelid=i.indrelid AND org.attnum=i.indkey[0] AND org.attname='organization_id'
+        JOIN pg_attribute field ON field.attrelid=i.indrelid AND field.attnum=i.indkey[1] AND field.attname=expected.column_name
+        CROSS JOIN invitation s WHERE i.indrelid=s.relation AND idx.relname=expected.name
+          AND idx.relnamespace='public'::regnamespace AND i.indexprs IS NULL
+          AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indimmediate
+          AND i.indnkeyatts=2 AND i.indnatts=2 AND NOT i.indnullsnotdistinct
+          AND i.indoption[0]=0 AND i.indoption[1]=0 AND i.indcollation[0]=0 AND i.indcollation[1]=field.attcollation
+          AND org_op.opcnamespace='pg_catalog'::regnamespace AND field_op.opcnamespace='pg_catalog'::regnamespace
+          AND pg_get_expr(i.indpred,i.indrelid)=expected.predicate
+      ))
+    )::text AS count
+  `);
+  integrity.invalid_staff_invitation_credentials = await countIntegrityFailures(database, `
+    SELECT count(*)::text AS count FROM public.staff_invitations i
+    WHERE (i.email IS NOT NULL AND i.email <> lower(btrim(i.email)))
+      OR (i.consumed_at IS NULL AND i.revoked_at IS NULL AND (
+        (i.email IS NULL AND (i.target_user_id IS NULL OR i.phone IS NULL))
+        OR (i.email IS NOT NULL AND i.email !~ '^[^[:space:]@]+@[^[:space:]@]+$')
+      ))
+      OR (i.consumed_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now() AND NOT EXISTS (
+        SELECT 1 FROM public.identity_challenges c WHERE c.invitation_id=i.id AND c.purpose='staff_invitation'
+          AND c.consumed_at IS NULL AND c.revoked_at IS NULL AND c.expires_at > now()
+      ))
+      OR EXISTS (SELECT 1 FROM public.identity_challenges c WHERE c.invitation_id=i.id AND (
+        (c.consumed_at IS NOT NULL AND i.consumed_at IS NULL)
+        OR (c.consumed_at IS NULL AND c.revoked_at IS NULL AND (i.consumed_at IS NOT NULL OR i.revoked_at IS NOT NULL))
+      ))
+  `);
   integrity.disabled_triggers = await countIntegrityFailures(database, `
     SELECT COUNT(*)::TEXT AS count FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid
       JOIN pg_namespace n ON n.oid=r.relnamespace WHERE n.nspname='public' AND t.tgenabled='D'
@@ -430,8 +482,8 @@ const verifySnapshot = async (
   return {
     status: 'verified',
     coverage: {
-      contractVersion: 'id-01b-recovery-integrity-v1',
-      reviewedThrough: '023_commercial_owner_mailbox_enrollment.sql',
+      contractVersion: 'id-01c-recovery-integrity-v1',
+      reviewedThrough: '024_staff_mailbox_enrollment.sql',
       // Later migrations are checksum/catalogue checked, not automatically
       // certified for their new domain-specific business invariants.
       additionalMigrations: names.slice(expectedMigrations.length),
