@@ -23,14 +23,14 @@ await admin.query(`CREATE DATABASE "${databaseName}"`); url.pathname=`/${databas
 const database=new PostgresDatabase(url.toString()); await migrate(database);
 const config=initializeRuntimeConfig({NODE_ENV:'test',DATABASE_URL:url.toString(),JWT_SECRET:randomUUID(),REFRESH_TOKEN_SECRET:randomUUID(),HTTP_ALLOWED_ORIGINS:'http://127.0.0.1:4175',SOCKET_ALLOWED_ORIGINS:'http://127.0.0.1:4175',TRUST_PROXY_HOPS:'0'});
 const capture=new EmailCapture(); const identity=new IdentityAccountService(database,capture,disconnectUserSockets);
-let application=createApp({config,identityAccountService:identity});
+let application=createApp({config,identityAccountService:identity,ownerSetupEmail:capture});
 const root=express(); root.use(express.json());
 root.get('/__test/health',(_request,response) => response.json({ready:true}));
 // One independent local browser-client phase per actor. This emulates distinct
 // clients in a multi-actor walkthrough; deployed IP/auth thresholds stay intact.
 // Test-only root, disposable DB, loopback by default, excluded from runtime dist.
 root.post('/__test/client-phase',(_request,response)=>{
-  application=createApp({config,identityAccountService:identity});
+  application=createApp({config,identityAccountService:identity,ownerSetupEmail:capture});
   response.setHeader('Cache-Control','no-store');response.json({ready:true});
 });
 root.post('/__test/fixture',async(request,response,next) => {
@@ -70,11 +70,11 @@ root.post('/__test/fixture',async(request,response,next) => {
     capture.messages=[];
     // Independent tests get independent middleware/limiter state. Ordinary
     // deployed thresholds and real PostgreSQL requests are unchanged within tests.
-    application=createApp({config,identityAccountService:identity});
+    application=createApp({config,identityAccountService:identity,ownerSetupEmail:capture});
     response.setHeader('Cache-Control','no-store'); response.json({phone,email,password,userId:String(created.user.id),organizationId:String(created.user.tenantId),branchId:(created.branch as {id:string}).id,...(request.body?.hrFixture===true?{people:hrPeople}:{})});
   } catch(error) { next(error); }
 });
-root.get('/__test/mail',(_request,response) => { response.setHeader('Cache-Control','no-store'); response.json(capture.messages.map(({purpose,url}) => ({purpose,url}))); });
+root.get('/__test/mail',(_request,response) => { response.setHeader('Cache-Control','no-store'); response.json(capture.messages.map(({purpose,url,to}) => ({purpose,url,to}))); });
 root.use((request,response,next) => application(request,response,next));
 const server=createServer(root);
 setupSocket(server,config);

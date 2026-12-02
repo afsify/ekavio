@@ -1,3 +1,4 @@
+import { createEmailService } from '../services/emailService.js';
 import { getRuntimeConfig } from '../config/env.js';
 import { PostgresAccountRepository } from '../postgres/accountRepository.js';
 import { PostgresAuthorizationContextRepository } from '../postgres/authorizationContextRepository.js';
@@ -53,6 +54,10 @@ const publicCommercialRepository = new PostgresPublicCommercialRepository(runtim
 const publicCommercial = createPublicCommercialService(publicCommercialRepository);
 const manualCommercialRepository = new PostgresManualCommercialRepository(runtimePostgresDatabase);
 const manualCommercial = createManualCommercialService(manualCommercialRepository, {
+  email: () => {
+    const email = getRuntimeConfig().email;
+    return email ? createEmailService(email) : undefined;
+  },
   normalizePhone: (value) => {
     try {
       const normalized = normalizePhone(value, { defaultCallingCode: '91' });

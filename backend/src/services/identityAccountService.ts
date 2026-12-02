@@ -10,7 +10,7 @@ import { generateLegacyMongoUserId, generateLegacyMongoMembershipId } from '../p
 import { adminEvent, assertGrant, assignmentPermissions, lockAdministration } from '../postgres/organizationAuthorization.js';
 import { assertSeatCapacity, lockOrganizationSeats } from '../postgres/seatCapacity.js';
 
-type Purpose = ActionEmail['purpose'];
+type Purpose = Exclude<ActionEmail['purpose'], 'commercial_owner_setup'>;
 interface Challenge { id: string; purpose: Purpose; user_id: string | null; email_identity_id: string | null; invitation_id: string | null; expires_at: Date; consumed_at: Date | null; revoked_at: Date | null }
 interface Invitation { id: string; organization_id: string; actor_user_id: string; name: string; phone: string; email: string | null; role: 'admin' | 'manager' | 'hr' | 'staff'; custom_role_id: string|null; target_user_id: string|null; expires_at: Date; consumed_at: Date | null; revoked_at: Date | null; created_at: Date }
 export interface InvitationInput { name: string; phone: string; email?: string; role: Invitation['role']; customRoleId?: string|null; branchIds: string[] }

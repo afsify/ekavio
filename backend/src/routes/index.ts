@@ -13,7 +13,8 @@ import profileRoutes from './profileRoutes.js';
 import customerRoutes from './customerRoutes.js';
 import serviceRoutes from './serviceRoutes.js';
 import appointmentRoutes from './appointmentRoutes.js';
-import publicRoutes from './publicRoutes.js';
+import { createPublicRoutes } from './publicRoutes.js';
+import type { EmailService } from '../services/emailService.js';
 import customerDuesRoutes from './customerDuesRoutes.js';
 import organizationRoutes from './organizationRoutes.js';
 import dynamicFieldRoutes from './dynamicFieldRoutes.js';
@@ -24,7 +25,7 @@ import purchasingRoutes,{supplierRoutes} from './purchasingRoutes.js';
 import hrRoutes from './hrRoutes.js';
 import taskRoutes from './taskRoutes.js';
 
-export const createRoutes = (identityService = getIdentityAccountService) => {
+export const createRoutes = (identityService = getIdentityAccountService, ownerSetupEmail?: EmailService) => {
 const router = Router();
 
 router.use('/auth', authRoutes);
@@ -52,7 +53,7 @@ router.use('/customers', customerRoutes);
 router.use('/forms', dynamicFieldRoutes);
 router.use('/services', serviceRoutes);
 router.use('/appointments', appointmentRoutes);
-router.use('/public', publicRoutes);
+router.use('/public', createPublicRoutes(ownerSetupEmail));
 
 return router;
 };

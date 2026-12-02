@@ -60,7 +60,7 @@ export const Login: React.FC = () => {
 
   useEffect(() => {
     if ((location.state as { accountReady?: boolean } | null)?.accountReady) {
-      toast.success('Your EkaVio account is ready. Sign in with your phone number and password.');
+      toast.success('Your EkaVio account is ready. Sign in with your verified email and password.');
       navigate('/login', { replace: true, state: null });
     }
   }, [location.state, navigate]);

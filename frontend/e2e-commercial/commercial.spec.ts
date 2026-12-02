@@ -18,8 +18,8 @@ async function price(request: APIRequestContext, type: string, key: string, publ
 }
 async function login(page: Page, fixture = operator) { await page.goto(site + '/login'); await page.getByLabel('Phone or email').fill(fixture.phone); await page.getByLabel('Password', { exact: true }).fill(fixture.password); await page.getByRole('button', { name: 'Sign In to Ekavio' }).click(); await expect(page).toHaveURL(/dashboard/); }
 async function reviewed(page:Page,label:string){await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Review',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:label,exact:true}).click();}
-async function details(page: Page, name = 'STAGING F disposable business', phone = '+9197' + String(Math.floor(10000000 + Math.random() * 89999999))) {
-  await page.getByRole('button', { name: 'Continue to business details' }).click(); await page.getByLabel('Business name').fill(name); await page.getByLabel('Contact name').fill('STAGING F owner'); await page.getByLabel('Phone number', { exact: true }).fill(phone.slice(3)); await page.getByRole('button', { name: 'Review request' }).click(); await expect(page.getByText(phone, { exact: true })).toBeVisible(); return phone;
+async function details(page: Page, name = 'STAGING F disposable business', phone = '+9197' + String(Math.floor(10000000 + Math.random() * 89999999)), email?: string) {
+  await page.getByRole('button', { name: 'Continue to business details' }).click(); await page.getByLabel('Business name').fill(name); await page.getByLabel('Contact name').fill('STAGING F owner'); await page.getByLabel('Phone number', { exact: true }).fill(phone.slice(3)); if (email) await page.getByLabel('Email (recommended, optional)', { exact: true }).fill(email); await page.getByRole('button', { name: 'Review request' }).click(); await expect(page.getByText(phone, { exact: true })).toBeVisible(); return phone;
 }
 test('fixed package, included-module removal and addon preserve plan; yearly savings and human receipt', async ({ page }) => {
   await page.goto('/'); await page.getByRole('button', { name: 'Select Queue Module' }).click(); await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await expect(page.getByRole('button', { name: 'Included in Pilot Core' })).toBeDisabled(); await expect(page.getByText(/Included modules removed/)).toBeVisible(); await page.getByRole('button', { name: 'Select Inventory Module' }).click(); await expect(page.locator('.public-offer').filter({ has: page.getByRole('heading', { name: 'Pilot Core', exact: true }) }).getByRole('button')).toHaveAttribute('aria-pressed', 'true'); await page.getByRole('button', { name: 'Yearly', exact: true }).click(); await expect(page.getByText('Save ₹200.00 yearly vs 12 monthly payments').first()).toBeVisible(); await details(page);
@@ -36,7 +36,8 @@ test('API unavailable, rate limit and invalid phone are honest recoverable error
 });
 test('real browser request → operator approval/agreement/test settlement → one-time onboarding → Billing → renewal applied once', async ({ page, browser, request }) => {
   const name = 'STAGING F full lifecycle ' + randomUUID().slice(0, 8);
-  await page.goto('/'); await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await page.getByRole('button', { name: 'Select Inventory Module' }).click(); const phone = await details(page, name);
+  const email = randomUUID() + '@example.invalid';
+  await page.goto('/'); await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await page.getByRole('button', { name: 'Select Inventory Module' }).click(); await details(page, name, undefined, email);
   const receiptResponse = page.waitForResponse((r) => r.url().endsWith('/public/access-requests')); await page.getByRole('button', { name: 'Submit access request' }).click(); const receipt = (await (await receiptResponse).json()).data;
   await login(page); await page.goto('/commercial/requests'); await page.getByLabel('Search reference, business or contact').fill(receipt.publicReference); await page.getByRole('button', { name: new RegExp(name) }).click(); await reviewed(page,'Mark approved'); await expect(page.getByRole('heading', { name: 'Finalize commercial agreement' })).toBeVisible();
   const start = new Date(); start.setHours(0, 0, 0, 0); const end = new Date(start); end.setDate(end.getDate() + 30); const local = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -44,18 +45,87 @@ test('real browser request → operator approval/agreement/test settlement → o
   const invitation = page.waitForResponse((r) => r.url().endsWith('/onboarding-invitations')); await reviewed(page,'Generate onboarding link'); const path = (await (await invitation).json()).data.onboardingPath;
   const customerContext = await browser.newContext(), customerPage = await customerContext.newPage(); const password = randomUUID();
   try {
-    await customerPage.goto(site + path); await expect(customerPage).toHaveURL(/onboarding$/); await expect(customerPage.getByText(name, { exact: true })).toBeVisible(); await customerPage.getByLabel('Password', { exact: true }).fill(password); await customerPage.getByLabel('Confirm password', { exact: true }).fill(password); await customerPage.getByRole('button', { name: 'Create my workspace' }).click(); await expect(customerPage).toHaveURL(/login$/); await login(customerPage, { phone, password, organizationId: '', branchId: '' }); await customerPage.goto(site + '/billing'); await expect(customerPage.getByText('₹150.00').first()).toBeVisible(); await expect(customerPage.getByText('Inventory Module').first()).toBeVisible(); await expect(customerPage.getByRole('link', { name: 'Commercial Intake', exact: true })).toHaveCount(0);
-    const reused = customerPage.waitForResponse((response) => response.url().endsWith('/onboarding/inspect')); await customerPage.goto(site + path); expect((await reused).status()).toBe(410); await expect(customerPage.getByText(/This onboarding invitation cannot be used|invalid, expired, used, or revoked/)).toBeVisible();
+    await customerPage.goto(site + path);
+    await expect(customerPage).toHaveURL(/onboarding$/);
+    await expect(customerPage.getByText(name, { exact: true })).toBeVisible();
+    await expect(customerPage.getByLabel('Password', { exact: true })).toHaveCount(0);
+    const handoff = new URL(site + path).hash.slice(1);
+    const token = new URLSearchParams(handoff).get('token');
+    const direct = await request.post(api + '/api/public/onboarding/complete', { data: { token, password, timezone: 'Asia/Kolkata' } });
+    expect(direct.status()).toBe(400);
+    expect((await request.post(api + '/api/public/onboarding/complete', { data: { mailboxToken: token, password, timezone: 'Asia/Kolkata' } })).status()).toBe(410);
+    await customerPage.getByRole('button', { name: 'Send setup link' }).click();
+    await expect(customerPage.getByRole('status').filter({ hasText: 'Check your inbox' })).toBeVisible();
+    const readMail = async () => ((await (await request.get(api + '/__test/mail')).json()) as Array<{ purpose: string; url: string; to: string }>)
+      .find(message => message.purpose === 'commercial_owner_setup' && message.to === email)?.url;
+    await expect.poll(readMail).toBeTruthy();
+    const mailboxUrl = (await readMail())!;
+    await customerPage.goto(mailboxUrl);
+    await expect(customerPage).toHaveURL(/onboarding$/);
+    await expect(customerPage.getByLabel('Password', { exact: true })).toHaveAccessibleDescription(/72 UTF-8 bytes/);
+    await customerPage.getByLabel('Password', { exact: true }).fill(password); await customerPage.getByLabel('Confirm password', { exact: true }).fill(password); await customerPage.getByRole('button', { name: 'Create my workspace' }).click(); await expect(customerPage).toHaveURL(/login$/); await login(customerPage, { phone: email, password, organizationId: '', branchId: '' }); await customerPage.goto(site + '/billing'); await expect(customerPage.getByText('₹150.00').first()).toBeVisible(); await expect(customerPage.getByText('Inventory Module').first()).toBeVisible(); await expect(customerPage.getByRole('link', { name: 'Commercial Intake', exact: true })).toHaveCount(0);
+    const reused = customerPage.waitForResponse((response) => response.url().endsWith('/onboarding/inspect-mailbox')); await customerPage.goto(mailboxUrl); expect((await reused).status()).toBe(410); await expect(customerPage.getByText(/This onboarding invitation cannot be used|invalid, expired, used, or revoked/)).toBeVisible();
     await page.goto('/commercial/renewals'); await page.getByLabel('Renewal queue view').selectOption('all'); await page.getByRole('button', { name: new RegExp(name) }).click(); await page.getByLabel('Agreed renewal total ₹').fill('200'); await page.getByLabel('Negotiated / complimentary reason').fill('STAGING TEST DATA renewal'); const renewedEnd = new Date(end); renewedEnd.setDate(renewedEnd.getDate() + 30); await page.getByLabel('Renewal starts').fill(local(end)); await page.getByLabel('Renewal ends').fill(local(renewedEnd)); await reviewed(page,'Finalize renewal'); await expect(page.getByRole('heading', { name: 'Record manual renewal payment' })).toBeVisible(); await page.getByLabel('Amount ₹', { exact: true }).fill('200'); await page.getByLabel('Paid at').fill(local(new Date())); await reviewed(page,'Record payment'); await expect(page.getByText('Exact settlement confirmed')).toBeVisible(); page.once('dialog', (dialog) => dialog.accept()); const applied = page.waitForResponse((r) => r.url().endsWith('/apply')); await reviewed(page,'Apply renewal'); const applyResponse = await applied; expect(applyResponse.status()).toBe(200); const renewal = (await applyResponse.json()).data.renewal;
     await expect(page.getByText(/Renewal applied once on/)).toBeVisible(); const repeated = await request.post(api + '/api/billing/operator/renewals/' + renewal.id + '/apply', { headers, data: {} }); expect(repeated.status()).toBe(200); const repeatedRenewal = (await repeated.json()).data.renewal; expect(repeatedRenewal.appliedAt).toBe(renewal.appliedAt); expect(repeatedRenewal.renewalEndsAt).toBe(renewal.renewalEndsAt); await customerPage.goto(site + '/billing'); await expect(customerPage.getByText('Continuous renewal', { exact: true })).toBeVisible(); await expect(customerPage.getByText('₹200.00').first()).toBeVisible(); await expect(customerPage.getByText('₹150.00').first()).toBeVisible();
   } finally { await customerContext.close(); }
 });
-for (const width of [360, 390, 768, 1024, 1440, 1920]) for (const theme of ['light', 'dark', 'system']) test(`public navigation, wizard, branding and account pages fit ${width}px ${theme}`, async ({ page }) => {
+for (const width of [320, 360, 390, 768, 1024, 1440, 1920]) for (const theme of ['light', 'dark', 'system']) test(`public navigation, wizard, branding and account pages fit ${width}px ${theme}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' }); await page.goto('/'); await page.getByRole('button', { name: /^Appearance:/ }).click(); await page.getByRole('dialog', { name: 'Appearance', exact: true }).getByRole('radio', { name: new RegExp(`^${theme}$`, 'i') }).check(); await page.getByRole('button', { name: 'Done', exact: true }).click(); await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'light' ? 'light' : 'dark'); await expect(page.getByRole('heading', { name: /Run your daily business/ })).toBeVisible();
   if (width < 1024) { const menu = page.getByRole('button', { name: 'Open public navigation' }); await menu.click(); await expect(page.getByRole('dialog', { name: 'Public navigation' })).toBeVisible(); await page.keyboard.press('Escape'); await expect(menu).toBeFocused(); }
   else await expect(page.getByRole('button', { name: 'Open public navigation' })).toBeHidden();
   const skip = page.getByRole('link', { name: 'Skip to content' }); await skip.focus(); await expect(skip).toBeInViewport(); await skip.click(); await expect(page.locator('#public-main')).toBeFocused();
   await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await details(page); await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy(); await page.getByRole('button', { name: 'Edit business details' }).click(); await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   if ([390, 1440].includes(width) && theme !== 'system') { await page.goto('/'); await page.screenshot({ path: `test-results/commercial/public-${width}-${theme}.png`, fullPage: true }); }
+  // Presentation coverage with mocked inspection and completion. The lifecycle test above uses PostgreSQL and captured mail.
+  let releaseInspection!: () => void;
+  const inspectionReady = new Promise<void>(resolve => { releaseInspection = resolve; });
+  await page.route('**/public/onboarding/inspect-mailbox', async route => {
+    await inspectionReady;
+    await route.fulfill({ json: { data: {
+      businessName: 'Synthetic envelope layout', adminDisplayName: 'Synthetic Owner', expiresAt: new Date().toISOString(),
+      subscription: { planName: 'Pilot Core', billingCycle: 'monthly', addOnNames: [], startsAt: new Date().toISOString(), currentPeriodEndsAt: new Date().toISOString() },
+    } } });
+  });
+  try {
+    await page.goto('/onboarding#mailbox=' + 'A'.repeat(43), { waitUntil: 'domcontentloaded' });
+    await expect(page.getByRole('status').filter({ hasText: 'Checking the one-time link' })).toBeVisible();
+    await expect(page.getByLabel('Password', { exact: true })).toHaveCount(0);
+  } finally {
+    releaseInspection();
+  }
+  const formPassword = page.getByLabel('Password', { exact: true });
+  await expect(formPassword).toHaveAccessibleDescription(/72 UTF-8 bytes/);
+  await expect(page).toHaveURL(/onboarding$/);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
+  await formPassword.focus();
+  await page.keyboard.press('Tab');
+  const confirmation = page.getByLabel('Confirm password', { exact: true });
+  await expect(confirmation).toBeFocused();
+  const submit = page.getByRole('button', { name: 'Create my workspace' });
+  await formPassword.fill('synthetic layout password');
+  await confirmation.fill('different layout password');
+  await expect(confirmation).toHaveAccessibleDescription('Passwords do not match');
+  await expect(submit).toBeDisabled();
+  await confirmation.fill('synthetic layout password');
+  await expect(submit).toBeEnabled();
+  let releaseCompletion!: () => void;
+  const completionReady = new Promise<void>(resolve => { releaseCompletion = resolve; });
+  await page.route('**/public/onboarding/complete', async route => {
+    await completionReady;
+    await route.fulfill({ status: 410, json: { message: 'Synthetic completion failure' } });
+  });
+  try {
+    await submit.click();
+    const busyForm = page.locator('form[aria-busy=true]');
+    await expect(busyForm).toBeVisible();
+    const processingButton = busyForm.getByRole('button', { name: 'Processing...', exact: true });
+    await expect(processingButton).toBeDisabled();
+    await expect(processingButton).toHaveAttribute('aria-busy', 'true');
+  } finally {
+    releaseCompletion();
+  }
+  await expect(page.getByRole('alert').filter({ hasText: 'Setup could not be completed' })).toBeVisible();
+  await expect(submit).toBeEnabled();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
   for (const path of ['/login', '/forgot-password', '/reset-password', '/verify-email', '/accept-invitation', '/onboarding', '/privacy']) { await page.goto(path); await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy(); await expect(page).toHaveTitle(/EkaVio/); if (path !== '/privacy') await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex,nofollow'); }
 });

@@ -95,11 +95,12 @@ export const inspectOnboardingSchema = z.object({
   token: onboardingToken,
 }).strict();
 
+export const inspectOwnerMailboxSchema = z.object({ mailboxToken: onboardingToken }).strict();
+
 export const completeOnboardingSchema = z.object({
-  token: onboardingToken,
+  mailboxToken: onboardingToken,
   password: passwordSchema,
   timezone: z.string().trim().min(1).max(100),
-  email: z.string().trim().email().max(254).optional(),
 }).strict();
 
 export type AgreementStatus = (typeof agreementStatuses)[number];
