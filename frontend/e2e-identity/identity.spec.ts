@@ -327,14 +327,25 @@ test('existing-account invitation requires the invited session and explicit acce
   const link = await handoff.inputValue();
   await page.getByRole('button', { name: 'I have handed off the link' }).click();
   await expect(handoff).toHaveCount(0);
-  await page.reload(); await expect(handoff).toHaveCount(0);
+  // Wait for the refreshed session and protected Staff UI before leaving this page.
+  const refreshed = page.waitForResponse(response =>
+    response.url() === `${api}/api/auth/refresh` && response.request().method() === 'POST');
+  await page.reload();
+  const refresh = await refreshed;
+  expect(refresh.status()).toBe(200);
+  expect(await refresh.finished()).toBeNull();
+  await expect(page.getByRole('complementary', { name: 'Workspace sidebar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Invite staff', exact: true })).toBeVisible();
+  await expect(handoff).toHaveCount(0);
 
   await page.goto(link);
   await expect(page.getByRole('heading', { name: 'Join with your existing account' })).toBeVisible();
   await expect(page.getByText('Disposable existing invitee', { exact: true })).toBeVisible();
   await expect(page.getByText('Disposable browser workspace', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => location.hash === '')).toBe(true);
-  await page.getByRole('button', { name: 'Accept invitation', exact: true }).click();
+  const issuerAccept = page.getByRole('button', { name: 'Accept invitation', exact: true });
+  await expect(issuerAccept).toBeEnabled();
+  await issuerAccept.click();
   await expect(page.getByRole('alert')).toContainText('Invitation belongs to a different account');
   await expect(page.getByRole('alert')).toContainText('reopen this link');
   await expect(page.getByRole('status')).toHaveCount(0);
