@@ -44,13 +44,13 @@ test('Tasks PostgreSQL migration, API, authority, concurrency and recovery accep
       const before = (await db.query('SELECT name,checksum FROM schema_migrations ORDER BY name')).rows;
       assert.equal(before.length, 20);
       await migrate(db); await migrate(db);
-      assert.equal((await getMigrationStatus(db)).length, 23);
+      assert.equal((await getMigrationStatus(db)).length, 24);
       assert.deepEqual((await db.query("SELECT name,checksum FROM schema_migrations WHERE name<'021' ORDER BY name")).rows, before);
       const freshName = 'ekavio_v212c_fresh_' + randomUUID().replaceAll('-', '');
       await admin.query('CREATE DATABASE ' + freshName);
       const freshUrl = new URL(url.href); freshUrl.pathname = '/' + freshName;
       const fresh = new PostgresDatabase(freshUrl.href);
-      try { await migrate(fresh); assert.equal((await getMigrationStatus(fresh)).length, 23); }
+      try { await migrate(fresh); assert.equal((await getMigrationStatus(fresh)).length, 24); }
       finally { await fresh.close(); await admin.query('DROP DATABASE ' + freshName); }
     } finally {
       const resolved = path.resolve(dir);
@@ -434,7 +434,7 @@ test('Tasks PostgreSQL migration, API, authority, concurrency and recovery accep
   });
   await t.test('Populated current-schema count-only recovery includes Task facts/history/commands', async () => {
     const proof = await verifyRestoredDatabase(db);
-    assert.equal(proof.coverage.reviewedThrough, '023_commercial_owner_mailbox_enrollment.sql');
+    assert.equal(proof.coverage.reviewedThrough, '024_staff_mailbox_enrollment.sql');
     assert.ok(Number(proof.counts.work_tasks) > 0);
     assert.ok(Number(proof.counts.work_task_events) > Number(proof.counts.work_tasks));
     assert.equal(proof.counts.work_task_events, proof.counts.work_task_commands);

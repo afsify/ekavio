@@ -238,7 +238,7 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
     await migrate(database);
     assert.deepEqual(await snapshot(), before);
     assert.deepEqual((await database.query("SELECT * FROM schema_migrations WHERE name < '023' ORDER BY name")).rows, ledgerBefore);
-    assert.deepEqual((await getMigrationStatus(database)).map(({ state }) => state), Array(23).fill('applied'));
+    assert.deepEqual((await getMigrationStatus(database)).map(({ state }) => state), Array(24).fill('applied'));
     const auth = createAuthService({
       identities: new PostgresIdentityRepository(database, createEntitlementService(commercialRepository, () => base)),
       sessions: createRefreshSessionManager({ repository: new PostgresSessionRepository(database),

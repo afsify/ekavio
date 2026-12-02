@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -48,7 +48,7 @@ test('V2-06B5C manual renewal lifecycle, tenancy, settlement, and concurrency', 
   await migrate(database);
   assert.deepEqual(
     (await getMigrationStatus(database)).map(({ state }) => state),
-    Array.from({ length: 23 }, () => 'applied'),
+    Array.from({ length: 24 }, () => 'applied'),
   );
   const migrationDirectory = path.resolve(process.cwd(), 'postgres', 'migrations');
   const accepted = (await readdir(migrationDirectory))
@@ -61,7 +61,7 @@ test('V2-06B5C manual renewal lifecycle, tenancy, settlement, and concurrency', 
   await migrate(upgradeDatabase);
   assert.deepEqual(
     (await getMigrationStatus(upgradeDatabase)).map(({ state }) => state),
-    Array.from({ length: 23 }, () => 'applied'),
+    Array.from({ length: 24 }, () => 'applied'),
   );
 
   // Preserve the scenario's relative dates while keeping database-clock seat
@@ -551,17 +551,49 @@ test('V2-06B5C manual renewal lifecycle, tenancy, settlement, and concurrency', 
       const renewal = await service.finalizeRenewal(target.subscriptionId, operatorId,
         inputFor(target.organizationId, expired ? now : end, renewedEnd,
           { agreedTotalMinor: '0', adjustmentReason: 'Synthetic complimentary capacity regression' }));
-      // Historical over-capacity reservations must be preserved, not silently
-      // dropped to make a new renewal fit. These are disposable test facts.
-      for (let i=0;i<6;i++) await database.query(`
-        INSERT INTO staff_invitations(organization_id,actor_user_id,name,phone,role,expires_at)
-        VALUES ($1,$2,'Synthetic reservation',$3,'staff',now()+interval '1 day')`,
-      [target.organizationId,tenantAdminId,`+91900111000${i}`]);
-      await assert.rejects(service.applyRenewal(renewal.renewal.id,operatorId), /capacity exceeded/);
-      assert.equal((await service.getRenewal(renewal.renewal.id,operatorId)).renewal.status,'paid');
-      assert.equal((await database.query('SELECT current_period_ends_at FROM subscriptions WHERE id=$1',[target.subscriptionId])).rows[0].current_period_ends_at.toISOString(),end.toISOString());
-      await database.query("UPDATE staff_invitations SET revoked_at=now() WHERE id=(SELECT id FROM staff_invitations WHERE organization_id=$1 ORDER BY id LIMIT 1)",[target.organizationId]);
-      assert.equal((await service.applyRenewal(renewal.renewal.id,operatorId)).renewal.status,'applied');
+      // Seed historical over-capacity reservations with current invitation credentials.
+      for (let i = 0; i < 6; i++) {
+        await database.query(`
+          WITH invitation AS (
+            INSERT INTO staff_invitations (organization_id, actor_user_id, name, email, role, expires_at)
+            VALUES ($1, $2, 'Synthetic reservation', $3, 'staff', now() + interval '1 day')
+            RETURNING id, expires_at
+          )
+          INSERT INTO identity_challenges (purpose, invitation_id, secret_hash, expires_at)
+          SELECT 'staff_invitation', id, $4, expires_at FROM invitation
+        `, [target.organizationId, tenantAdminId, `renewal-seat-${target.organizationId}-${i}@example.invalid`, randomBytes(32).toString('hex')]);
+      }
+      const { rows: [reservations] } = await database.query<{ count: number }>(`
+        SELECT count(*)::int AS count
+        FROM staff_invitations i
+        JOIN identity_challenges c ON c.invitation_id = i.id
+        WHERE i.organization_id = $1 AND i.revoked_at IS NULL AND i.consumed_at IS NULL
+          AND i.expires_at > now() AND c.revoked_at IS NULL AND c.consumed_at IS NULL AND c.expires_at > now()
+      `, [target.organizationId]);
+      assert.equal(reservations?.count, 6);
+
+      await assert.rejects(service.applyRenewal(renewal.renewal.id, operatorId), /capacity exceeded/);
+      const rejected = await service.getRenewal(renewal.renewal.id, operatorId);
+      assert.equal(rejected.renewal.status, 'paid');
+      assert.equal(rejected.renewal.appliedAt, null);
+      const { rows: [subscription] } = await database.query<{ starts_at: Date; current_period_ends_at: Date }>(
+        'SELECT starts_at, current_period_ends_at FROM subscriptions WHERE id = $1', [target.subscriptionId],
+      );
+      assert.equal(subscription?.starts_at.toISOString(), start.toISOString());
+      assert.equal(subscription?.current_period_ends_at.toISOString(), end.toISOString());
+
+      const revoked = await database.query(`
+        WITH invitation AS (
+          UPDATE staff_invitations
+          SET revoked_at = now()
+          WHERE id = (SELECT id FROM staff_invitations WHERE organization_id = $1 ORDER BY id LIMIT 1)
+          RETURNING id, revoked_at
+        )
+        UPDATE identity_challenges c SET revoked_at = i.revoked_at
+        FROM invitation i WHERE c.invitation_id = i.id
+      `, [target.organizationId]);
+      assert.equal(revoked.rowCount, 1);
+      assert.equal((await service.applyRenewal(renewal.renewal.id, operatorId)).renewal.status, 'applied');
     }
   });
 

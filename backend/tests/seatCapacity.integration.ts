@@ -45,7 +45,7 @@ test('seat enforcement against disposable local PostgreSQL', async t => {
     });
   }
   async function usage(id: string) { return db.transaction(async client => { await lockOrganizationSeats(client,id); return readSeatCapacity(db,client,id); }); }
-  function input(c: AuthorizationContext) { return { name:'QA invited',phone:phone(),role:'staff' as const,branchIds:[c.branchId!] }; }
+  function input(c: AuthorizationContext) { return { name:'QA invited',email:`${randomUUID()}@example.invalid`,role:'staff' as const,branchIds:[c.branchId!] }; }
   await t.test('strict registration rolls back organization and identity',async()=>{
     const before = (await db.query('SELECT count(*) FROM organizations')).rows[0].count;
     await assert.rejects(new PostgresAccountRepository(db).registerAdmin({orgName:'Rejected',orgType:'shop',userName:'QA',phone:phone(),passwordHash:'synthetic-not-a-password'}),/capacity is not available/);
@@ -95,17 +95,16 @@ test('seat enforcement against disposable local PostgreSQL', async t => {
     assert.ok(actions.includes('invitation.revoked'));assert.ok(actions.includes('email.delivery_failed'));
   });
   await t.test('acceptance converts reservation and replay is rejected',async()=>{
-    const {context,service}=await fixture();const invite=await service.createInvitation(context,input(context));
-    assert.equal(invite.delivery,'manual');
-    const token=new URLSearchParams(new URL(invite.handoffUrl!).hash.slice(1)).get('token')!;
+    const {context,service,capture}=await fixture();await service.createInvitation(context,input(context));
+    const token=capture.token('staff_invitation');
     await service.acceptInvitation(token,randomUUID());
     const state=await usage(context.organizationId);assert.equal(state.occupied,2);assert.equal(state.reserved,0);
     await assert.rejects(service.acceptInvitation(token,randomUUID()));
   });
   await t.test('expiry blocks acceptance and growth without deleting members',async()=>{
-    const {context,service}=await fixture();const invite=await service.createInvitation(context,input(context));
+    const {context,service,capture}=await fixture();await service.createInvitation(context,input(context));
     await db.query("UPDATE subscriptions SET current_period_ends_at=now()-interval '1 second' WHERE organization_id=$1",[context.organizationId]);
-    const token=new URLSearchParams(new URL(invite.handoffUrl!).hash.slice(1)).get('token')!;
+    const token=capture.token('staff_invitation');
     await assert.rejects(service.acceptInvitation(token,randomUUID()),/not available/);
     await assert.rejects(service.createInvitation(context,input(context)),/not available/);
     assert.equal((await usage(context.organizationId)).occupied,1);
@@ -143,10 +142,10 @@ test('seat enforcement against disposable local PostgreSQL', async t => {
   await t.test('existing global identity joins a second organization without double counting',async()=>{
     const a=await fixture(),b=await fixture();
     const existingPhone=(await db.query('SELECT phone FROM users WHERE id=$1',[a.context.userId])).rows[0].phone;
-    const invite=await b.service.createInvitation(b.context,{...input(b.context),phone:existingPhone});
+    const invite=await b.service.createInvitation(b.context,{...input(b.context),email:undefined,phone:existingPhone});
     const token=new URLSearchParams(new URL(invite.handoffUrl!).hash.slice(1)).get('token')!;
-    await assert.rejects(b.service.acceptInvitation(token,undefined,b.context.userId),/different account/);
-    await b.service.acceptInvitation(token,undefined,a.context.userId);
+    await assert.rejects(b.service.acceptExistingInvitation(token,b.context.userId),/different account/);
+    await b.service.acceptExistingInvitation(token,a.context.userId);
     assert.equal((await usage(a.context.organizationId)).occupied,1);
     const state=await usage(b.context.organizationId);assert.equal(state.occupied,2);assert.equal(state.reserved,0);
   });
@@ -173,16 +172,38 @@ test('seat enforcement against disposable local PostgreSQL', async t => {
     assert.equal((await usage(context.organizationId)).allowed,5);
   });
   await t.test('acceptance racing with a new invitation cannot steal its reserved seat',async()=>{
-    const {context,service}=await fixture();
-    const invite=await service.createInvitation(context,input(context));
+    const {context,service,capture}=await fixture();
+    await service.createInvitation(context,input(context));
+    const token=capture.token('staff_invitation');
     for(let i=0;i<3;i++)await service.createInvitation(context,input(context));
-    const token=new URLSearchParams(new URL(invite.handoffUrl!).hash.slice(1)).get('token')!;
     const results=await Promise.allSettled([service.acceptInvitation(token,randomUUID()),service.createInvitation(context,input(context))]);
     assert.equal(results[0]!.status,'fulfilled');
     assert.equal(results[1]!.status,'rejected');
     if(results[1]!.status==='rejected')assert.match(String(results[1]!.reason),/capacity exceeded/);
     const state=await usage(context.organizationId);
     assert.equal(state.occupied,2);assert.equal(state.reserved,3);assert.equal(state.available,0);
+  });
+  await t.test('cross-tenant email claims create one identity and roll back the losing membership', async () => {
+    const a = await fixture(), b = await fixture();
+    const email = `${randomUUID()}@example.invalid`;
+    await a.service.createInvitation(a.context, { ...input(a.context), email });
+    await b.service.createInvitation(b.context, { ...input(b.context), email: email.toUpperCase() });
+    const contenders = [a, b];
+    const results = await Promise.allSettled(contenders.map(({ capture, service }) =>
+      service.acceptInvitation(capture.token('staff_invitation'), randomUUID())));
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+    const rejected = results.find(result => result.status === 'rejected');
+    assert.match(String(rejected?.reason), /invalid, expired, already used or revoked/);
+    const winnerId = contenders[results.findIndex(result => result.status === 'fulfilled')]!.context.organizationId;
+    const found = await db.query(`SELECT i.state, u.phone, u.contact_phone, m.organization_id
+      FROM user_email_identities i JOIN users u ON u.id=i.user_id JOIN memberships m ON m.user_id=u.id
+      WHERE i.normalized_email=$1`, [email]);
+    assert.deepEqual(found.rows, [{ state: 'verified', phone: null, contact_phone: null, organization_id: winnerId }]);
+    for (const { context } of contenders) {
+      const state = await usage(context.organizationId);
+      assert.equal(state.occupied, context.organizationId === winnerId ? 2 : 1);
+      assert.equal(state.reserved, context.organizationId === winnerId ? 0 : 1);
+    }
   });
   await t.test('subscription reduction racing with invitation never oversubscribes',async()=>{
     const {context,service}=await fixture();
@@ -234,9 +255,9 @@ test('seat enforcement against disposable local PostgreSQL', async t => {
     await commercial.reconcileCatalogue();
   });
   await t.test('suspension racing with acceptance leaves no unlicensed new membership',async()=>{
-    const {context,service}=await fixture();
-    const invite=await service.createInvitation(context,input(context));
-    const token=new URLSearchParams(new URL(invite.handoffUrl!).hash.slice(1)).get('token')!;
+    const {context,service,capture}=await fixture();
+    await service.createInvitation(context,input(context));
+    const token=capture.token('staff_invitation');
     let acceptance: Promise<PromiseSettledResult<unknown>[]> | undefined;
     await db.transaction(async client=>{
       await lockOrganizationSeats(client,context.organizationId);

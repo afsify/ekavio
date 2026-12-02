@@ -260,25 +260,56 @@ for(const mode of ['light','dark','system'] as const) test(`${mode} preference p
   if(mode==='system') { await expect(device.locator('html')).toHaveAttribute('data-theme','dark'); await device.emulateMedia({colorScheme:'light'}); await expect(device.locator('html')).toHaveAttribute('data-theme','light'); }
   await context.close();
 });
-test('staff email invitation accepts own password, limits navigation and rejects reuse',async({page,browser}) => {
+const enrollmentLayouts = [
+  { mode: 'light', width: 320, colorScheme: 'dark', expected: 'light' },
+  { mode: 'dark', width: 768, colorScheme: 'light', expected: 'dark' },
+  { mode: 'system', width: 1440, colorScheme: 'dark', expected: 'dark' },
+] as const;
+for (const layout of enrollmentLayouts) test(`staff email enrollment, navigation and replay protection in ${layout.mode} at ${layout.width}px`, async ({page,browser}) => {
   await login(page); await page.goto('/staff'); await page.getByRole('button',{name:'Invite staff',exact:true}).click();
-  await expect(page.getByLabel(/password/i)).toHaveCount(0); await page.getByLabel('Full name').fill('Disposable QA staff'); await page.getByLabel('Phone number',{exact:true}).fill('9876543298');
-  const email=`${randomUUID()}@example.invalid`; await page.getByLabel('Email (optional)').fill(email); await page.getByRole('button',{name:'Review',exact:true}).click(); await expect(page.getByRole('dialog')).toContainText(email); await page.getByRole('button',{name:'Send invitation',exact:true}).click(); await expect(page.getByText('Disposable QA staff',{exact:true})).toBeVisible();
+  await expect(page.getByLabel(/password/i)).toHaveCount(0); await page.getByLabel('Full name').fill('Disposable QA staff'); await expect(page.getByLabel('Phone number',{exact:true})).not.toHaveAttribute('required');
+  const email=`${randomUUID()}@example.invalid`; const mailField = page.getByRole('textbox', { name: 'Email', exact: true });
+  await expect(mailField).toHaveAccessibleDescription(/Required for new staff/);
+  await page.getByLabel('Full name').press('Tab'); await expect(mailField).toBeFocused();
+  await mailField.fill(email); await page.getByRole('button',{name:'Review',exact:true}).click(); await expect(page.getByRole('dialog')).toContainText(email); await page.getByRole('button',{name:'Send invitation',exact:true}).click(); await expect(page.getByText('Invitation sent by email.', {exact:true})).toBeVisible();
+  await expect(page.getByText('Disposable QA staff',{exact:true})).toBeVisible();
+  await expect(page.getByLabel('One-time handoff link')).toHaveCount(0);
   const messages=await (await page.request.get(`${api}/__test/mail`)).json() as Array<{purpose:string;url:string}>; const link=messages.findLast((message) => message.purpose==='staff_invitation')!.url;
-  const context=await browser.newContext(); const staff=await context.newPage(); await staff.goto(link); const password=randomUUID(); await staff.getByLabel('New password',{exact:true}).fill(password); await staff.getByLabel('Confirm password').fill(password); await staff.getByRole('button',{name:'Accept invitation'}).click(); await expect(staff.getByRole('status')).toContainText('Account ready');
+  const context=await browser.newContext({ viewport: { width: layout.width, height: 800 }, colorScheme: layout.colorScheme, reducedMotion: 'reduce' });
+  await context.addInitScript(mode => {
+    window.localStorage.setItem('ekavio-ui-preferences', JSON.stringify({ mode, primaryColor: '#4F46E5' }));
+  }, layout.mode);
+  const staff=await context.newPage(); await staff.goto(link);
+  await expect(staff.getByRole('heading', { name: 'Set up your account' })).toBeVisible();
+  await expect(staff.locator('html')).toHaveAttribute('data-theme', layout.expected);
+  expect(await staff.evaluate(() => document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  expect(await staff.evaluate(() => location.hash)).toBe('');
+  await expect(staff.getByLabel('New password',{exact:true})).toHaveAccessibleDescription(/12 characters/);
+  const password = randomUUID();
+  await staff.getByLabel('New password',{exact:true}).fill(password);
+  await staff.getByLabel('Confirm password').fill('different synthetic password');
+  await expect(staff.getByRole('alert')).toHaveText('Passwords do not match');
+  const accept = staff.getByRole('button', { name: 'Accept invitation', exact: true });
+  await expect(accept).toBeDisabled();
+  await staff.getByLabel('Confirm password').fill(password);
+  const completed = staff.waitForResponse(response => response.url() === api + '/api/auth/accept-invitation' && response.request().method() === 'POST');
+  await accept.click();
+  const accepted = await completed;
+  expect(accepted.ok()).toBe(true);
+  expect(await accepted.headerValue('set-cookie')).toBeNull();
+  await expect(staff.getByRole('status')).toContainText('Account ready');
+  await expect(staff.getByText(/verified email and new password/)).toBeVisible();
+  await expect(staff.getByRole('link', {name: 'Back to sign in'})).toBeVisible();
   await login(staff,email,password); await staff.goto('/staff'); await expect(staff.getByRole('button',{name:'Invite staff',exact:true})).toHaveCount(0); await expect(staff.getByRole('link',{name:'Commercial Intake',exact:true})).toHaveCount(0);
   await staff.goto(link); await expect(staff.getByRole('alert')).toContainText('already used'); await context.close();
 });
-test('manual staff invitation is shown once, cleared on close and accepted without email authority',async({page,browser}) => {
+test('phone-only invitation for a new account fails without showing a handoff', async ({ page }) => {
   await login(page); await page.goto('/staff'); await page.getByRole('button',{name:'Invite staff',exact:true}).click();
   await page.getByLabel('Full name').fill('Disposable manual staff'); await page.getByLabel('Phone number',{exact:true}).fill('9876543299');
   await page.getByRole('button',{name:'Review',exact:true}).click(); await page.getByRole('button',{name:'Send invitation',exact:true}).click();
-  const handoff=page.getByLabel('One-time handoff link'); await expect(handoff).toBeVisible(); const link=await handoff.inputValue();
-  await page.getByRole('button',{name:'I have handed off the link'}).click(); await expect(handoff).toHaveCount(0);
-  await page.reload(); await expect(handoff).toHaveCount(0);
-  const context=await browser.newContext(); const staff=await context.newPage(); await staff.goto(link); const password=randomUUID();
-  await staff.getByLabel('New password',{exact:true}).fill(password); await staff.getByLabel('Confirm password').fill(password); await staff.getByRole('button',{name:'Accept invitation'}).click(); await expect(staff.getByRole('status')).toContainText('Account ready');
-  await login(staff,'+919876543299',password); await staff.goto('/settings'); await expect(staff.getByText('No verified email.',{exact:false})).toBeVisible(); await context.close();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('Email is required for new staff accounts');
+  await expect(page.getByLabel('One-time handoff link')).toHaveCount(0);
+  await expect(page.getByText('Invitation sent by email')).toHaveCount(0);
 });
 test('existing-account invitation requires the invited session and explicit acceptance', async ({ page, browser, request }) => {
   const response = await request.post(`${api}/__test/fixture`);
@@ -295,13 +326,26 @@ test('existing-account invitation requires the invited session and explicit acce
   await expect(handoff).toBeVisible();
   const link = await handoff.inputValue();
   await page.getByRole('button', { name: 'I have handed off the link' }).click();
+  await expect(handoff).toHaveCount(0);
+  // Wait for the refreshed session and protected Staff UI before leaving this page.
+  const refreshed = page.waitForResponse(response =>
+    response.url() === `${api}/api/auth/refresh` && response.request().method() === 'POST');
+  await page.reload();
+  const refresh = await refreshed;
+  expect(refresh.status()).toBe(200);
+  expect(await refresh.finished()).toBeNull();
+  await expect(page.getByRole('complementary', { name: 'Workspace sidebar' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Invite staff', exact: true })).toBeVisible();
+  await expect(handoff).toHaveCount(0);
 
   await page.goto(link);
   await expect(page.getByRole('heading', { name: 'Join with your existing account' })).toBeVisible();
   await expect(page.getByText('Disposable existing invitee', { exact: true })).toBeVisible();
   await expect(page.getByText('Disposable browser workspace', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => location.hash === '')).toBe(true);
-  await page.getByRole('button', { name: 'Accept invitation', exact: true }).click();
+  const issuerAccept = page.getByRole('button', { name: 'Accept invitation', exact: true });
+  await expect(issuerAccept).toBeEnabled();
+  await issuerAccept.click();
   await expect(page.getByRole('alert')).toContainText('Invitation belongs to a different account');
   await expect(page.getByRole('alert')).toContainText('reopen this link');
   await expect(page.getByRole('status')).toHaveCount(0);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { publicClient, client } from '../../api/client';
@@ -21,6 +21,8 @@ const readFragment = () => {
 export default function AccountActionPage({ action }: { action: Action }) {
   const [token, setToken] = useState(readFragment);
   const [revision, setRevision] = useState(0);
+  const currentRevision = useRef(0);
+  const inspectionInstance = useId();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -29,13 +31,27 @@ export default function AccountActionPage({ action }: { action: Action }) {
   const purpose = action === 'reset' ? 'password_reset' : action === 'invite' ? 'staff_invitation' : 'email_verification';
   const titles = { forgot: 'Forgot password', reset: 'Reset password', verify: 'Verify email', invite: 'Join your workspace' };
   useEffect(() => { fragment = undefined; }, []);
-  const inspection = useQuery({ queryKey: ['account-action', action, revision], enabled: action !== 'forgot' && Boolean(token), retry: false, staleTime: 0, gcTime: 0,
-    queryFn: async () => (await publicClient.post<{ data: { valid: boolean; organizationName?: string; name?: string; existingAccount?:boolean } }>('/auth/inspect-action', { token, purpose })).data.data });
-  const submit = useMutation({ mutationFn: async () => {
-    if(action==='invite'&&inspection.data?.existingAccount) return (await client.post<{data:{message:string}}>('/auth/accept-existing-invitation',{token})).data.data;
+  // Each invitation page starts at revision zero. Keep its query separate from earlier mounts.
+  const inspectionKey = action === 'invite' ? ['account-action', action, revision, inspectionInstance] : ['account-action', action, revision];
+  const inspection = useQuery({ queryKey: inspectionKey, enabled: action !== 'forgot' && Boolean(token), retry: false, staleTime: 0, gcTime: 0,
+    queryFn: async (context) => {
+      const payload = { token, purpose };
+      type Inspection = { data: { valid: boolean; organizationName?: string; name?: string; existingAccount?: boolean } };
+      if (action !== 'invite') return (await publicClient.post<Inspection>('/auth/inspect-action', payload)).data.data;
+      return (await publicClient.post<Inspection>('/auth/inspect-action', payload, { signal: context.signal })).data.data;
+    } });
+  const submit = useMutation({ mutationFn: async (): Promise<{ message: string; joinedExistingAccount?: boolean }> => {
+    if (action === 'invite' && inspection.data?.existingAccount) {
+      const { data } = await client.post<{ data: { message: string } }>('/auth/accept-existing-invitation', { token });
+      return { ...data.data, joinedExistingAccount: true };
+    }
     const path = action === 'forgot' ? '/auth/forgot-password' : action === 'reset' ? '/auth/reset-password' : action === 'verify' ? '/auth/verify-email' : '/auth/accept-invitation';
     return (await publicClient.post<{ data: { message: string } }>(path, action === 'forgot' ? { identifier } : action === 'verify' ? { token } : { token, password })).data.data;
-  }, onSuccess: () => { setToken(null); setPassword(''); setConfirm(''); if (action === 'reset') useAppStore.getState().clearSession(); },
+  }, onSuccess: (_result, submittedRevision: number) => {
+    if (action === 'invite' && submittedRevision !== currentRevision.current) return;
+    setToken(null); setPassword(''); setConfirm('');
+    if (action === 'reset') useAppStore.getState().clearSession();
+  },
   onSettled: () => { recoveryRequestPending.current = false; } });
   const resetSubmission = submit.reset;
   useEffect(() => {
@@ -43,7 +59,8 @@ export default function AccountActionPage({ action }: { action: Action }) {
       const next = new URLSearchParams(window.location.hash.slice(1)).get('token');
       if (!next) return;
       window.history.replaceState(null, '', window.location.pathname);
-      setToken(next); setRevision((current) => current + 1); setPassword(''); setConfirm(''); resetSubmission();
+      currentRevision.current += 1;
+      setToken(next); setRevision(currentRevision.current); setPassword(''); setConfirm(''); resetSubmission();
     };
     window.addEventListener('hashchange', receive);
     return () => window.removeEventListener('hashchange', receive);
@@ -65,9 +82,10 @@ export default function AccountActionPage({ action }: { action: Action }) {
   return <main className="min-h-screen flex items-center justify-center px-4 py-10"><section className="panel page-stack w-full max-w-md">
     <Link to="/" aria-label="EkaVio home"><BrandLockup /></Link><h1 className="text-2xl font-semibold">{titles[action]}</h1>
     {submit.isSuccess ? <>
-      <p role="status">{submit.data.message}{existingInvitation && ' Return to your workspace and refresh it to see the organization.'}</p>
+      <p role="status">{submit.data.message}{submit.data.joinedExistingAccount && ' Return to your workspace and refresh it to see the organization.'}</p>
       {isForgot && <p className="muted">Allow time for delivery and check your spam folder too. Wait at least one minute before requesting another link. If recovery is still unavailable, contact your workspace administrator.</p>}
       {isReset && <p className="muted">Use your new password when you sign in.</p>}
+      {isInvitation && !submit.data.joinedExistingAccount && <p className="muted">Sign in using your verified email and new password.</p>}
     </> : <>
       {isForgot ? <p className="muted">Password reset messages can only go to the verified email on your account. Entering an address here does not verify it.</p> : <>
         {!token && <p role="alert">{isInvitation ? 'This invitation link is missing. ' + invitationHelp : isReset ? 'This password reset link is missing. Request a new reset link below.' : 'This link is missing. Request a new link.'}</p>}
@@ -86,7 +104,7 @@ export default function AccountActionPage({ action }: { action: Action }) {
           if (submitDisabled || recoveryRequestPending.current) return;
           recoveryRequestPending.current = true;
         }
-        submit.mutate();
+        submit.mutate(revision);
       }}>
         {invitation && <>
           <dl className="space-y-2 [overflow-wrap:anywhere]">
