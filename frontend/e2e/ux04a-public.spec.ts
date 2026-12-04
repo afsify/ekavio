@@ -23,6 +23,8 @@ for (const [width, mode] of [[320, 'light'], [390, 'dark'], [768, 'system'], [14
     await expect(page.getByRole('heading', { name: 'Step 2 of 3 — Business & contact' })).toBeFocused();
     await page.getByLabel('Business name', { exact: true }).fill('SYNTHETIC UX04A Example');
     await page.getByLabel('Contact name', { exact: true }).fill('QA Owner');
+    await page.getByLabel('Owner enrollment email', { exact: true }).fill(`UX04A-${width}@example.invalid`);
+    await expect(page.getByLabel('Owner enrollment email')).toHaveAccessibleDescription(/secure account setup and recovery after verification/);
     if (width === 320) {
       const country = page.getByLabel('Phone number country', { exact: true });
       await country.focus(); await expect(country).toBeFocused();
@@ -52,7 +54,7 @@ for (const [width, mode] of [[320, 'light'], [390, 'dark'], [768, 'system'], [14
     await page.getByRole('button', { name: 'Review request' }).click();
     await page.getByRole('button', { name: 'Submit access request' }).click();
     await expect(page.getByRole('heading', { name: 'Request received' })).toBeVisible();
-    expect(submitted).toMatchObject({ planKey: 'qa-core', billingCycle: 'monthly', phone: '+919876543210', quoteFingerprint: 'a'.repeat(64) });
+    expect(submitted).toMatchObject({ planKey: 'qa-core', billingCycle: 'monthly', phone: '+919876543210', email: `ux04a-${width}@example.invalid`, quoteFingerprint: 'a'.repeat(64) });
     expect(submitted).not.toHaveProperty('subtotalMinor');
     expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('SYNTHETIC UX04A Example');
     await expect(page.getByText('Your workspace is not activated by this request.', { exact: false })).toBeVisible();

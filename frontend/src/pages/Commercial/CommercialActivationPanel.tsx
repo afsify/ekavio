@@ -1,6 +1,6 @@
 import { rupeesToPaise } from '../../utils/money';
 import { TechnicalDetails } from '../../components/ui/TechnicalDetails';
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { Copy, Link2, ReceiptIndianRupee, ShieldCheck, XCircle } from 'lucide-react';
@@ -11,6 +11,7 @@ import type {
 } from '../../commercial/manualCommercial';
 import {
   formatInrMinor,
+  readOwnerEnrollmentEmail,
   type OperatorAccessRequest,
   type OperatorPricing,
 } from '../../commercial/publicCommercial';
@@ -50,7 +51,7 @@ export const CommercialActivationPanel: React.FC<{
   const [legalName, setLegalName] = useState(request.businessName);
   const [billingContact, setBillingContact] = useState(request.contactName);
   const [billingPhone, setBillingPhone] = useState(request.contactPhone);
-  const [billingEmail, setBillingEmail] = useState(request.email ?? '');
+  const [billingEmail, setBillingEmail] = useState('');
   const [addressLine1, setAddressLine1] = useState('');
   const [addressLine2, setAddressLine2] = useState('');
   const [city, setCity] = useState('');
@@ -197,7 +198,9 @@ export const CommercialActivationPanel: React.FC<{
     : '0', [bundle]);
   const activeInvitation = bundle?.invitations.find((invitation) =>
     !invitation.revokedAt && !invitation.consumedAt && new Date(invitation.expiresAt) > new Date());
-  const formInvalid = !startsAt || !endsAt || new Date(endsAt) <= new Date(startsAt)
+  const ownerEmail = readOwnerEnrollmentEmail(request.email);
+  const readinessMessageId = useId();
+  const formInvalid = !ownerEmail || !startsAt || !endsAt || new Date(endsAt) <= new Date(startsAt)
     || (offers.some((offer) => (offer.key === planKey || addOnKeys.includes(offer.key)) && offer.pricing?.pricingMode === 'contact') && adjustmentReason.trim().length < 3)
     || rupeesToPaise(agreedTotalMinor) === null
     || (!planKey && addOnKeys.length === 0)
@@ -217,6 +220,7 @@ export const CommercialActivationPanel: React.FC<{
     return (
       <div className="space-y-5 rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-5"><fieldset className="page-stack min-w-0" disabled={Boolean(command)||busy||uncertainWrite(actionError)}>
         <CommercialStepper steps={[{ label: 'Request', complete: true }, { label: 'Approved', complete: true }, { label: 'Agreement', complete: false }, { label: 'Payment settled', complete: false }, { label: 'Onboarding issued', complete: false }, { label: 'Activated', complete: false }]} />
+        {!ownerEmail && <p id={readinessMessageId} className="text-sm text-foreground">This request needs a valid owner enrollment email before finalization. Ask the owner to submit a corrected access request for approval.</p>}
         <div>
           <h4 className="font-bold text-foreground">Finalize commercial agreement</h4>
           <p className="mt-1 text-xs muted">Current list pricing is recalculated by the backend. Enter the negotiated total in INR rupees.</p>
@@ -246,7 +250,7 @@ export const CommercialActivationPanel: React.FC<{
           <Input label="Billing legal name" maxLength={160} value={legalName} onChange={(event) => setLegalName(event.target.value)} />
           <Input label="Billing contact" maxLength={120} value={billingContact} onChange={(event) => setBillingContact(event.target.value)} />
           <PhoneInput label="Billing phone" value={billingPhone} onChange={setBillingPhone} required />
-          <Input label="Billing email (optional)" type="email" maxLength={254} value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} />
+          <Input label="Billing email (optional)" helper="For billing records only." type="email" maxLength={254} value={billingEmail} onChange={(event) => setBillingEmail(event.target.value)} />
           <Input label="Address line 1" maxLength={200} value={addressLine1} onChange={(event) => setAddressLine1(event.target.value)} />
           <Input label="Address line 2" maxLength={200} value={addressLine2} onChange={(event) => setAddressLine2(event.target.value)} />
           <Input label="City" maxLength={100} value={city} onChange={(event) => setCity(event.target.value)} />
@@ -254,7 +258,7 @@ export const CommercialActivationPanel: React.FC<{
           <Input label="Postal code" maxLength={20} value={postalCode} onChange={(event) => setPostalCode(event.target.value)} />
           <Input label="GSTIN (optional)" maxLength={15} value={gstin} onChange={(event) => setGstin(event.target.value.toUpperCase())} />
         </div>
-        <Button disabled={formInvalid} isLoading={finalize.isPending} onClick={() => review('Finalize agreement',()=>finalize.mutate(),<><p>Billing identity: {legalName} · {billingContact} · {billingPhone} · {billingEmail||'No email'}</p><p>Address: {[addressLine1,addressLine2,city,state,postalCode].filter(Boolean).join(', ')||'Not supplied'} · GSTIN: {gstin||'Not supplied'}</p><p>Adjustment reason: {adjustmentReason||'None'}</p></>)}><ShieldCheck className="h-4 w-4" /> Finalize agreement</Button>
+        <Button disabled={formInvalid} aria-describedby={ownerEmail ? undefined : readinessMessageId} isLoading={finalize.isPending} onClick={() => review('Finalize agreement',()=>finalize.mutate(),<><p className="break-all">Owner enrollment email (unverified): {ownerEmail}</p><p>Billing identity: {legalName} · {billingContact} · {billingPhone} · {billingEmail||'No email'}</p><p>Address: {[addressLine1,addressLine2,city,state,postalCode].filter(Boolean).join(', ')||'Not supplied'} · GSTIN: {gstin||'Not supplied'}</p><p>Adjustment reason: {adjustmentReason||'None'}</p></>)}><ShieldCheck className="h-4 w-4" /> Finalize agreement</Button>
         {finalize.isError && <p className="text-sm text-[var(--error)]">{errorMessage(finalize.error)}</p>}
       </fieldset>{reviewed}</div>
     );
@@ -267,6 +271,7 @@ export const CommercialActivationPanel: React.FC<{
         <div><h4 className="font-bold text-foreground">Commercial agreement</h4><p className="text-xs muted">Finalized {new Date(bundle.agreement.finalizedAt).toLocaleString()}</p></div>
         <span className="rounded-full bg-indigo-500/20 px-3 py-1 text-xs font-semibold text-indigo-200">{bundle.agreement.status.replace('_', ' ')}</span>
       </div>
+      {!ownerEmail && bundle.agreement.status !== 'activated' && <p className="text-sm text-foreground">The agreement and its history are retained. Owner enrollment requires separate operator resolution because the approved request lacks a valid owner email.</p>}
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <div><dt className="muted">Final plan</dt><dd className="font-semibold text-foreground">{bundle.agreement.listPricingSnapshot.items.find((item) => item.offerType === 'plan')?.name ?? 'No base plan'}</dd></div>
         <div><dt className="muted">Final add-ons</dt><dd className="font-semibold text-foreground">{bundle.agreement.listPricingSnapshot.items.filter((item) => item.offerType === 'add_on').map((item) => item.name).join(', ') || 'None'}</dd></div>
@@ -299,7 +304,7 @@ export const CommercialActivationPanel: React.FC<{
         <div className="space-y-3 border-t border-[var(--border)] pt-4">
           <h5 className="flex items-center gap-2 font-semibold text-foreground"><Link2 className="h-4 w-4" /> Secure onboarding</h5>
           <p className="text-xs muted">This link is shown once. Generate a replacement if lost. A replacement revokes the previous active link, and raw links are never stored.</p>
-          <Button size="sm" isLoading={issueInvitation.isPending} onClick={() => review(activeInvitation?'Generate replacement link':'Generate onboarding link',()=>issueInvitation.mutate(),<p>{activeInvitation?'The previous active link will be revoked.':'Generate one single-use link after exact settlement.'} The handoff is shown once and lets the customer request setup at the approved email address. The separate email link is required to choose a password.</p>)}>{activeInvitation ? 'Generate replacement link' : 'Generate onboarding link'}</Button>
+          <Button size="sm" disabled={!ownerEmail} isLoading={issueInvitation.isPending} onClick={() => review(activeInvitation?'Generate replacement link':'Generate onboarding link',()=>issueInvitation.mutate(),<p>{activeInvitation?'The previous active link will be revoked.':'Generate one single-use link after exact settlement.'} The handoff is shown once and lets the customer request setup at the approved email address. The separate email link is required to choose a password.</p>)}>{activeInvitation ? 'Generate replacement link' : 'Generate onboarding link'}</Button>
           {oneTimeLink && <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3"><p className="text-xs font-semibold text-[var(--warning)]">Shown once — copy and share manually.</p><p className="mt-2 break-all text-xs text-foreground">{oneTimeLink}</p><Button size="sm" variant="secondary" className="mt-2" onClick={() => void navigator.clipboard.writeText(oneTimeLink)}><Copy className="h-4 w-4" /> Copy link</Button></div>}
           {activeInvitation && <div className="space-y-2"><p className="text-xs muted">Active invitation expires {new Date(activeInvitation.expiresAt).toLocaleString()}</p><Input label="Revocation reason" maxLength={500} value={revokeReason} onChange={(event) => setRevokeReason(event.target.value)} /><Button size="sm" variant="danger" disabled={revokeReason.trim().length < 3} isLoading={revokeInvitation.isPending} onClick={() => review('Revoke active link',()=>revokeInvitation.mutate(activeInvitation.id),<p>Expires {activeInvitation.expiresAt}. Reason: {revokeReason}. This link can no longer onboard the customer.</p>)}>Revoke active link</Button></div>}
         </div>

@@ -18,8 +18,8 @@ async function price(request: APIRequestContext, type: string, key: string, publ
 }
 async function login(page: Page, fixture = operator) { await page.goto(site + '/login'); await page.getByLabel('Phone or email').fill(fixture.phone); await page.getByLabel('Password', { exact: true }).fill(fixture.password); await page.getByRole('button', { name: 'Sign In to Ekavio' }).click(); await expect(page).toHaveURL(/dashboard/); }
 async function reviewed(page:Page,label:string){await page.getByRole('button',{name:label,exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'Review',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:label,exact:true}).click();}
-async function details(page: Page, name = 'STAGING F disposable business', phone = '+9197' + String(Math.floor(10000000 + Math.random() * 89999999)), email?: string) {
-  await page.getByRole('button', { name: 'Continue to business details' }).click(); await page.getByLabel('Business name').fill(name); await page.getByLabel('Contact name').fill('STAGING F owner'); await page.getByLabel('Phone number', { exact: true }).fill(phone.slice(3)); if (email) await page.getByLabel('Email (recommended, optional)', { exact: true }).fill(email); await page.getByRole('button', { name: 'Review request' }).click(); await expect(page.getByText(phone, { exact: true })).toBeVisible(); return phone;
+async function details(page: Page, name = 'STAGING F disposable business', phone = '+9197' + String(Math.floor(10000000 + Math.random() * 89999999)), email = `${randomUUID()}@example.invalid`) {
+  await page.getByRole('button', { name: 'Continue to business details' }).click(); await page.getByLabel('Business name').fill(name); await page.getByLabel('Contact name').fill('STAGING F owner'); await page.getByLabel('Phone number', { exact: true }).fill(phone.slice(3)); await page.getByLabel('Owner enrollment email', { exact: true }).fill(email); await page.getByRole('button', { name: 'Review request' }).click(); await expect(page.getByText(phone, { exact: true })).toBeVisible(); return phone;
 }
 test('fixed package, included-module removal and addon preserve plan; yearly savings and human receipt', async ({ page }) => {
   await page.goto('/'); await page.getByRole('button', { name: 'Select Queue Module' }).click(); await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await expect(page.getByRole('button', { name: 'Included in Pilot Core' })).toBeDisabled(); await expect(page.getByText(/Included modules removed/)).toBeVisible(); await page.getByRole('button', { name: 'Select Inventory Module' }).click(); await expect(page.locator('.public-offer').filter({ has: page.getByRole('heading', { name: 'Pilot Core', exact: true }) }).getByRole('button')).toHaveAttribute('aria-pressed', 'true'); await page.getByRole('button', { name: 'Yearly', exact: true }).click(); await expect(page.getByText('Save ₹200.00 yearly vs 12 monthly payments').first()).toBeVisible(); await details(page);
@@ -32,7 +32,7 @@ test('price change requires a fresh review and unpublishing prevents submission'
   await page.goto('/'); await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await details(page); await price(request, 'plan', 'pilot-core', true, false, '20000'); await page.getByRole('button', { name: 'Submit access request' }).click(); await expect(page.getByText(/setup or pricing changed/)).toBeVisible(); await expect(page.getByRole('heading', { name: /Step 1 of 3/ })).toBeVisible(); await expect(page.locator('.public-quote').getByText('₹200.00', { exact: true }).first()).toBeVisible(); await price(request, 'plan', 'pilot-core', false); await page.getByRole('button', { name: 'Continue to business details' }).click(); await page.getByRole('button', { name: 'Review request' }).click(); await page.getByRole('button', { name: 'Submit access request' }).click(); await expect(page.getByRole('heading', { name: /Step 1 of 3/ })).toBeVisible(); await expect(page.getByRole('button', { name: 'Continue to business details' })).toBeDisabled();
 });
 test('API unavailable, rate limit and invalid phone are honest recoverable errors', async ({ page }) => {
-  await page.route('**/public/commercial/catalogue', (route) => route.fulfill({ status: 503, json: { error: { message: 'Temporarily unavailable' } } })); await page.goto('/'); await expect(page.getByText('Pricing is unavailable right now. Your workspace has not been activated.')).toBeVisible(); await page.unroute('**/public/commercial/catalogue'); await page.getByRole('button', { name: 'Retry pricing' }).click(); await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await page.getByRole('button', { name: 'Continue to business details' }).click(); await page.getByLabel('Business name').fill('STAGING F invalid phone'); await page.getByLabel('Contact name').fill('QA owner'); await page.getByLabel('Phone number', { exact: true }).fill('12'); await page.getByRole('button', { name: 'Review request' }).click(); await expect(page.getByText('Enter a valid phone number')).toBeVisible(); await page.getByLabel('Phone number', { exact: true }).fill('9876543210'); await page.getByRole('button', { name: 'Review request' }).click(); await page.route('**/public/access-requests', (route) => route.fulfill({ status: 429, json: { message: 'Too many access requests; try again later' } })); await page.getByRole('button', { name: 'Submit access request' }).click(); await expect(page.getByText('Too many access requests; try again later')).toBeVisible(); await expect(page.getByRole('heading', { name: 'Request received' })).toHaveCount(0);
+  await page.route('**/public/commercial/catalogue', (route) => route.fulfill({ status: 503, json: { error: { message: 'Temporarily unavailable' } } })); await page.goto('/'); await expect(page.getByText('Pricing is unavailable right now. Your workspace has not been activated.')).toBeVisible(); await page.unroute('**/public/commercial/catalogue'); await page.getByRole('button', { name: 'Retry pricing' }).click(); await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await page.getByRole('button', { name: 'Continue to business details' }).click(); await page.getByLabel('Business name').fill('STAGING F invalid phone'); await page.getByLabel('Contact name').fill('QA owner'); await page.getByLabel('Owner enrollment email').fill('retry-owner@example.invalid'); await page.getByLabel('Phone number', { exact: true }).fill('12'); await page.getByRole('button', { name: 'Review request' }).click(); await expect(page.getByText('Enter a valid phone number')).toBeVisible(); await page.getByLabel('Phone number', { exact: true }).fill('9876543210'); await page.getByRole('button', { name: 'Review request' }).click(); await page.route('**/public/access-requests', (route) => route.fulfill({ status: 429, json: { message: 'Too many access requests; try again later' } })); await page.getByRole('button', { name: 'Submit access request' }).click(); await expect(page.getByText('Too many access requests; try again later')).toBeVisible(); await expect(page.getByRole('heading', { name: 'Request received' })).toHaveCount(0);
 });
 test('real browser request → operator approval/agreement/test settlement → one-time onboarding → Billing → renewal applied once', async ({ page, browser, request }) => {
   const name = 'STAGING F full lifecycle ' + randomUUID().slice(0, 8);
@@ -40,6 +40,9 @@ test('real browser request → operator approval/agreement/test settlement → o
   await page.goto('/'); await page.getByRole('button', { name: 'Select Pilot Core' }).click(); await page.getByRole('button', { name: 'Select Inventory Module' }).click(); await details(page, name, undefined, email);
   const receiptResponse = page.waitForResponse((r) => r.url().endsWith('/public/access-requests')); await page.getByRole('button', { name: 'Submit access request' }).click(); const receipt = (await (await receiptResponse).json()).data;
   await login(page); await page.goto('/commercial/requests'); await page.getByLabel('Search reference, business or contact').fill(receipt.publicReference); await page.getByRole('button', { name: new RegExp(name) }).click(); await reviewed(page,'Mark approved'); await expect(page.getByRole('heading', { name: 'Finalize commercial agreement' })).toBeVisible();
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+  await expect(page.getByText('Unverified. Mailbox proof is required during owner setup.')).toBeVisible();
+  await expect(page.getByLabel('Billing email (optional)')).toHaveAccessibleDescription('For billing records only.');
   const start = new Date(); start.setHours(0, 0, 0, 0); const end = new Date(start); end.setDate(end.getDate() + 30); const local = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   await page.getByLabel('Agreed total ₹', { exact: true }).fill('150'); await page.getByLabel('Adjustment / complimentary reason').fill('STAGING TEST DATA negotiated terms'); await page.getByLabel('Subscription starts').fill(local(start)); await page.getByLabel('Subscription ends').fill(local(end)); await reviewed(page,'Finalize agreement'); await expect(page.getByRole('heading', { name: 'Record manual payment' })).toBeVisible(); await page.getByLabel('Amount ₹', { exact: true }).fill('150'); await page.getByLabel('Safe reference (optional)').fill('STAGING TEST DATA NO REAL FUNDS'); await page.getByLabel('Paid at').fill(local(new Date())); await reviewed(page,'Record payment'); await expect(page.getByRole('button', { name: 'Generate onboarding link' })).toBeVisible();
   const invitation = page.waitForResponse((r) => r.url().endsWith('/onboarding-invitations')); await reviewed(page,'Generate onboarding link'); const path = (await (await invitation).json()).data.onboardingPath;
@@ -68,6 +71,66 @@ test('real browser request → operator approval/agreement/test settlement → o
     await page.goto('/commercial/renewals'); await page.getByLabel('Renewal queue view').selectOption('all'); await page.getByRole('button', { name: new RegExp(name) }).click(); await page.getByLabel('Agreed renewal total ₹').fill('200'); await page.getByLabel('Negotiated / complimentary reason').fill('STAGING TEST DATA renewal'); const renewedEnd = new Date(end); renewedEnd.setDate(renewedEnd.getDate() + 30); await page.getByLabel('Renewal starts').fill(local(end)); await page.getByLabel('Renewal ends').fill(local(renewedEnd)); await reviewed(page,'Finalize renewal'); await expect(page.getByRole('heading', { name: 'Record manual renewal payment' })).toBeVisible(); await page.getByLabel('Amount ₹', { exact: true }).fill('200'); await page.getByLabel('Paid at').fill(local(new Date())); await reviewed(page,'Record payment'); await expect(page.getByText('Exact settlement confirmed')).toBeVisible(); page.once('dialog', (dialog) => dialog.accept()); const applied = page.waitForResponse((r) => r.url().endsWith('/apply')); await reviewed(page,'Apply renewal'); const applyResponse = await applied; expect(applyResponse.status()).toBe(200); const renewal = (await applyResponse.json()).data.renewal;
     await expect(page.getByText(/Renewal applied once on/)).toBeVisible(); const repeated = await request.post(api + '/api/billing/operator/renewals/' + renewal.id + '/apply', { headers, data: {} }); expect(repeated.status()).toBe(200); const repeatedRenewal = (await repeated.json()).data.renewal; expect(repeatedRenewal.appliedAt).toBe(renewal.appliedAt); expect(repeatedRenewal.renewalEndsAt).toBe(renewal.renewalEndsAt); await customerPage.goto(site + '/billing'); await expect(customerPage.getByText('Continuous renewal', { exact: true })).toBeVisible(); await expect(customerPage.getByText('₹200.00').first()).toBeVisible(); await expect(customerPage.getByText('₹150.00').first()).toBeVisible();
   } finally { await customerContext.close(); }
+});
+test('operator owner email readiness fits four viewports and all themes', async ({ page, request }) => {
+  const email = `${'long-owner-address-'.repeat(3)}@example.invalid`;
+  const name = 'STAGING F operator readiness';
+  const submitted = await request.post(api + '/api/public/access-requests', { data: {
+    businessName: name, businessType: 'Clinic', contactName: 'Synthetic owner',
+    phone: '+9197' + String(Math.floor(10000000 + Math.random() * 89999999)),
+    email, billingCycle: 'monthly', planKey: 'pilot-core', addOnKeys: [],
+  } });
+  expect(submitted.status()).toBe(201);
+  const receipt = (await submitted.json()).data;
+  const operatorRequest = api + '/api/billing/operator/access-requests/' + receipt.receiptId;
+  const approved = await request.patch(operatorRequest, { headers, data: { status: 'approved' } });
+  expect(approved.status()).toBe(200);
+  await login(page);
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+
+  let historical = false;
+  await page.route('**/api/billing/operator/access-requests/' + receipt.receiptId, async route => {
+    if (!historical || route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, data: { ...body.data, email: null } } });
+  });
+  async function openRequest() {
+    await page.goto('/commercial/requests');
+    await page.getByLabel('Search reference, business or contact').fill(receipt.publicReference);
+    await page.getByRole('button', { name: new RegExp(name) }).click();
+    await expect(page.getByRole('heading', { name: 'Finalize commercial agreement' })).toBeVisible();
+  }
+  async function completeAgreementTerms() {
+    await page.getByLabel('Agreed total ₹', { exact: true }).fill('100');
+    await page.getByLabel('Subscription starts').fill('2026-12-01T09:00');
+    await page.getByLabel('Subscription ends').fill('2027-01-01T09:00');
+  }
+  for (const theme of ['light', 'dark', 'system']) {
+    const preference = await request.put(api + '/api/auth/preferences', { headers, data: { mode: theme, primaryColor: '#4F46E5' } });
+    expect(preference.ok()).toBe(true);
+    await openRequest();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+    await expect(page.getByText(email, { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Billing email (optional)')).toHaveValue('');
+    await completeAgreementTerms();
+    await expect(page.getByRole('button', { name: 'Finalize agreement', exact: true })).toBeEnabled();
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
+  }
+
+  historical = true;
+  await page.setViewportSize({ width: 320, height: 900 });
+  await openRequest();
+  await expect(page.getByText('No owner email supplied')).toBeVisible();
+  await completeAgreementTerms();
+  await page.getByLabel('Billing email (optional)').fill('separate-billing@example.invalid');
+  const finalize = page.getByRole('button', { name: 'Finalize agreement', exact: true });
+  await expect(finalize).toBeDisabled();
+  await expect(finalize).toHaveAccessibleDescription(/submit a corrected access request for approval/i);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 for (const width of [320, 360, 390, 768, 1024, 1440, 1920]) for (const theme of ['light', 'dark', 'system']) test(`public navigation, wizard, branding and account pages fit ${width}px ${theme}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' }); await page.goto('/'); await page.getByRole('button', { name: /^Appearance:/ }).click(); await page.getByRole('dialog', { name: 'Appearance', exact: true }).getByRole('radio', { name: new RegExp(`^${theme}$`, 'i') }).check(); await page.getByRole('button', { name: 'Done', exact: true }).click(); await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'light' ? 'light' : 'dark'); await expect(page.getByRole('heading', { name: /Run your daily business/ })).toBeVisible();
