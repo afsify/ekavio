@@ -360,8 +360,8 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
   ): Promise<AgreementBundle> {
     return this.database.transaction(async (client) => {
       await requireOperator(client, actorUserId);
-      const request = await client.query<{ status: string }>(`
-        SELECT status FROM commercial_access_requests WHERE id = $1 FOR UPDATE
+      const request = await client.query<{ status: string; email: string | null }>(`
+        SELECT status, email FROM commercial_access_requests WHERE id = $1 FOR UPDATE
       `, [accessRequestId]);
       if (!request.rows[0]) throw new AppError('Access request not found', 404);
       if (request.rows[0].status !== 'approved') {
@@ -371,6 +371,9 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
         SELECT id FROM commercial_agreements WHERE access_request_id = $1
       `, [accessRequestId]);
       if (existing.rows[0]) throw new AppError('An agreement already exists for this request', 409);
+      if (!emailSchema.safeParse(request.rows[0].email).success) {
+        throw new AppError('A valid owner enrollment email is required. Submit a corrected access request for approval.', 409);
+      }
 
       const now = new Date();
       const quote = await loadFinalQuote(client, input, now);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { emailSchema } from '../services/identityPolicy.js';
 
 export const billingCycles = ['monthly', 'yearly'] as const;
 export const offerTypes = ['plan', 'add_on'] as const;
@@ -31,7 +32,7 @@ export const publicAccessRequestSchema = z.object({
   businessType: z.string().trim().min(2).max(80),
   contactName: z.string().trim().min(2).max(120),
   phone: z.string().trim().min(6).max(32),
-  email: z.string().trim().email().max(254).optional(),
+  email: emailSchema,
   billingCycle: z.enum(billingCycles),
   planKey: offerKey.nullable().optional(),
   addOnKeys: selectedAddOns,

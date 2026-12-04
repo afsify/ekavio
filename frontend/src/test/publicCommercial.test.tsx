@@ -50,7 +50,20 @@ it('wizard keeps plan with contact add-on, reviews normalized phone and human-on
   await waitFor(() => expect(screen.getByRole('button', { name: 'Continue to business details' })).toHaveProperty('disabled', false));
   fireEvent.click(screen.getByRole('button', { name: 'Continue to business details' }));
   fireEvent.change(screen.getByLabelText('Business name'), { target: { value: 'STAGING F business' } }); fireEvent.change(screen.getByLabelText('Contact name'), { target: { value: 'QA owner' } }); fireEvent.change(screen.getByLabelText('Phone number', { exact: true }), { target: { value: '9876543210' } });
-  await act(async () => { fireEvent.submit(screen.getByRole('button', { name: 'Review request' }).closest('form')!); });
+  const email = screen.getByLabelText('Owner enrollment email');
+  const form = screen.getByRole('button', { name: 'Review request' }).closest('form')!;
+  expect(email).toHaveProperty('required', true);
+  expect(email.getAttribute('aria-describedby')).toBe('request-email-help');
+  for (const value of ['', 'not-an-email']) {
+    fireEvent.change(email, { target: { value } });
+    await act(async () => { fireEvent.submit(form); });
+    expect(screen.getByRole('alert').textContent).toContain('Enter a valid owner enrollment email');
+    expect(screen.queryByRole('button', { name: 'Submit access request' })).toBeNull();
+    expect(body).toBeUndefined();
+  }
+  fireEvent.change(email, { target: { value: 'OWNER@EXAMPLE.TEST' } });
+  await act(async () => { fireEvent.submit(form); });
+  expect(screen.getByText('Owner enrollment email: owner@example.test')).toBeTruthy();
   expect(screen.getByText('+919876543210')).toBeTruthy(); fireEvent.click(screen.getByRole('button', { name: 'Submit access request' }));
-  expect(await screen.findByText('EV-REQ-ABCDEF0123456789ABCDEF0123456789')).toBeTruthy(); expect(screen.queryByText('internal-private-uuid')).toBeNull(); expect(body?.planKey).toBe('pilot-core'); expect(body?.addOnKeys).toEqual(['module-inventory']); expect(body).not.toHaveProperty('subtotalMinor');
+  expect(await screen.findByText('EV-REQ-ABCDEF0123456789ABCDEF0123456789')).toBeTruthy(); expect(screen.queryByText('internal-private-uuid')).toBeNull(); expect(body?.planKey).toBe('pilot-core'); expect(body?.email).toBe('owner@example.test'); expect(body?.addOnKeys).toEqual(['module-inventory']); expect(body).not.toHaveProperty('subtotalMinor');
 });

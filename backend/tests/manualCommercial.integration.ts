@@ -103,7 +103,7 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
   };
   let phoneCounter = 100;
   const createRequest = async (
-    values: { phone?: string; planKey?: string | null; addOnKeys?: string[]; email?: string | null } = {},
+    values: { phone?: string; planKey?: string | null; addOnKeys?: string[]; email?: string } = {},
   ) => {
     const receipt = await publicService.submitRequest({
       businessName: `Integration Business ${phoneCounter}`,
@@ -113,7 +113,7 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
       billingCycle: 'monthly',
       planKey: values.planKey === undefined ? 'pilot-core' : values.planKey,
       addOnKeys: values.addOnKeys ?? ['module-inventory'],
-      ...(values.email !== null ? { email: values.email ?? `${randomUUID()}@example.invalid` } : {}),
+      email: values.email ?? `${randomUUID()}@example.invalid`,
       note: 'B5B integration',
     });
     return receipt.receiptId;
@@ -744,14 +744,74 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
     assert.deepEqual(await tableCounts(), before);
   });
 
-  await context.test('a missing approved mailbox blocks operator handoff issuance', async () => {
-    const requestId = await createRequest({ email: null });
-    await approve(requestId);
-    const agreement = await service.finalizeAgreement(requestId, operatorId, agreementInput({
-      agreedTotalMinor: '0', adjustmentReason: 'Complimentary missing address test',
-    }));
-    await assert.rejects(service.issueInvitation(agreement.agreement.id, operatorId), /approved owner email is required/);
-    assert.equal((await service.getAgreement(requestId, operatorId)).agreement.organizationId, null);
+  const seedHistoricalRequest = async (storedEmail: string | null) => {
+    const template = await createRequest();
+    const inserted = await database.query<{ id: string }>(`
+      INSERT INTO commercial_access_requests (
+        business_name, business_type, contact_name, contact_phone, normalized_phone, email,
+        billing_cycle, selected_plan_key, selected_add_on_keys, currency, subtotal_minor,
+        pricing_mode, pricing_snapshot, status
+      )
+      SELECT business_name, business_type, contact_name, contact_phone, normalized_phone, $2,
+        billing_cycle, selected_plan_key, selected_add_on_keys, currency, subtotal_minor,
+        pricing_mode, pricing_snapshot, 'approved'
+      FROM commercial_access_requests WHERE id=$1 RETURNING id
+    `, [template, storedEmail]);
+    return inserted.rows[0].id;
+  };
+
+  await context.test('historical approved requests cannot finalize without a valid owner mailbox even with a billing email', async () => {
+    for (const storedEmail of [null, 'not-an-email']) {
+      const requestId = await seedHistoricalRequest(storedEmail);
+      const requestBefore = await publicRepository.getAccessRequest(requestId);
+      assert.equal(requestBefore?.email, storedEmail);
+      assert.equal(requestBefore?.status, 'approved');
+      const readCounts = async () => (await database.query(`
+        SELECT (SELECT count(*) FROM commercial_agreements) AS agreements,
+               (SELECT count(*) FROM commercial_activation_events) AS events,
+               (SELECT count(*) FROM commercial_access_request_events) AS request_events
+      `)).rows[0];
+      const before = await readCounts();
+      await assert.rejects(service.finalizeAgreement(requestId, tenantAdminId, agreementInput()), /Platform operator access required/);
+      await assert.rejects(service.finalizeAgreement(requestId, operatorId, agreementInput()), /valid owner enrollment email is required.*corrected access request/);
+      assert.deepEqual(await readCounts(), before);
+      assert.deepEqual(await publicRepository.getAccessRequest(requestId), requestBefore);
+    }
+  });
+
+  await context.test('historical finalized agreement, settlement and invitation remain readable after owner mailbox issue', async () => {
+    const requestId = await seedHistoricalRequest(null);
+    // Seed the old persisted shapes without editing immutable intake or payment records.
+    const inserted = await database.query<{ id: string }>(`
+      INSERT INTO commercial_agreements (
+        access_request_id, currency, billing_cycle, selected_plan_key, selected_add_on_keys,
+        list_subtotal_minor, list_pricing_snapshot, agreed_total_minor, adjustment_reason,
+        starts_at, current_period_ends_at, status, billing_legal_name, billing_contact_name,
+        billing_phone, finalized_by_user_id
+      )
+      SELECT id, currency, billing_cycle, selected_plan_key, selected_add_on_keys,
+        subtotal_minor, pricing_snapshot, 9000, 'Historical discount',
+        $3::timestamptz, $3::timestamptz + INTERVAL '30 days', 'awaiting_payment',
+        business_name, contact_name, normalized_phone, $2
+      FROM commercial_access_requests WHERE id=$1 RETURNING id
+    `, [requestId, operatorId, base]);
+    const agreementId = inserted.rows[0].id;
+    await service.recordPayment(agreementId, operatorId, {
+      amountMinor: '9000', method: 'cash', paidAt: base.toISOString(), idempotencyKey: randomUUID(),
+    });
+    await database.transaction(async client => {
+      await client.query(`
+        INSERT INTO commercial_onboarding_invitations (agreement_id, token_hash, expires_at, created_by_user_id)
+        VALUES ($1, $2, NOW() + INTERVAL '1 day', $3)
+      `, [agreementId, sha256(randomUUID()), operatorId]);
+      await client.query("UPDATE commercial_agreements SET status='onboarding_pending' WHERE id=$1", [agreementId]);
+    });
+    const before = await service.getAgreement(requestId, operatorId);
+    assert.equal(before.settlementSatisfied, true);
+    assert.equal(before.invitations.length, 1);
+    assert.equal((await publicRepository.getAccessRequest(requestId))?.email, null);
+    await assert.rejects(service.issueInvitation(agreementId, operatorId), /approved owner email is required/);
+    assert.deepEqual(await service.getAgreement(requestId, operatorId), before);
   });
 
   await context.test('a mid-transaction identity conflict rolls back every provisioning write', async () => {

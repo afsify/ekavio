@@ -55,7 +55,7 @@ test('V2-08F public commercial schema, quotes and historical intent', async (t) 
   let receiptId = '', reference = '';
   await t.test('random unique reference, contact request, normalized phone and immutable original intent', async () => {
     const quote = await service.previewQuote({ billingCycle: 'monthly', addOnKeys: ['module-inventory'] });
-    const receipt = await service.submitRequest({ businessName: 'STAGING F contact business', businessType: 'Office', contactName: 'QA contact', phone: '9800000004', billingCycle: 'monthly', addOnKeys: ['module-inventory'], quoteFingerprint: quote.quoteFingerprint });
+    const receipt = await service.submitRequest({ businessName: 'STAGING F contact business', businessType: 'Office', contactName: 'QA contact', phone: '9800000004', email: 'contact-owner@example.test', billingCycle: 'monthly', addOnKeys: ['module-inventory'], quoteFingerprint: quote.quoteFingerprint });
     receiptId = receipt.receiptId; reference = receipt.publicReference!;
     assert.match(reference, /^EV-REQ-[A-F0-9]{32}$/); assert.equal(receipt.subtotalMinor, null);
     const request = (await repo.getAccessRequest(receiptId))!;
@@ -81,8 +81,8 @@ test('V2-08F public commercial schema, quotes and historical intent', async (t) 
   await t.test('transaction revalidation rejects stale price snapshots, duplicate and overlap selections', async () => {
     const quote = await service.previewQuote({ billingCycle: 'monthly', planKey: 'pilot-core', addOnKeys: [] });
     await repo.upsertPricing('plan', 'pilot-core', operator, { currency: 'INR', monthlyPriceMinor: '12000', yearlyPriceMinor: '120000', published: true, displayOrder: 1, marketingLabel: null });
-    await assert.rejects(service.submitRequest({ businessName: 'STAGING stale', businessType: 'Shop', contactName: 'QA contact', phone: '+919800000005', billingCycle: 'monthly', planKey: 'pilot-core', addOnKeys: [], quoteFingerprint: quote.quoteFingerprint }), /Pricing changed/);
-    await assert.rejects(repo.createAccessRequest({ businessName: 'STAGING race', businessType: 'Shop', contactName: 'QA contact', contactPhone: '+919800000006', normalizedPhone: '+919800000006', email: null, billingCycle: 'monthly', selectedPlanKey: 'pilot-core', selectedAddOnKeys: [], currency: 'INR', subtotalMinor: quote.subtotalMinor, pricingSnapshot: quote, publicNote: null, phoneCooldownSince: new Date() }), /Pricing changed/);
+    await assert.rejects(service.submitRequest({ businessName: 'STAGING stale', businessType: 'Shop', contactName: 'QA contact', phone: '+919800000005', email: 'stale-owner@example.test', billingCycle: 'monthly', planKey: 'pilot-core', addOnKeys: [], quoteFingerprint: quote.quoteFingerprint }), /Pricing changed/);
+    await assert.rejects(repo.createAccessRequest({ businessName: 'STAGING race', businessType: 'Shop', contactName: 'QA contact', contactPhone: '+919800000006', normalizedPhone: '+919800000006', email: 'race-owner@example.test', billingCycle: 'monthly', selectedPlanKey: 'pilot-core', selectedAddOnKeys: [], currency: 'INR', subtotalMinor: quote.subtotalMinor, pricingSnapshot: quote, publicNote: null, phoneCooldownSince: new Date() }), /Pricing changed/);
     await assert.rejects(service.previewQuote({ billingCycle: 'monthly', addOnKeys: ['module-inventory', 'module-inventory'] }), /Duplicate/);
     await repo.upsertPricing('add_on', 'module-queue', operator, { ...contact, pricingMode: 'fixed', monthlyPriceMinor: '1000' });
     await assert.rejects(service.previewQuote({ billingCycle: 'monthly', planKey: 'pilot-core', addOnKeys: ['module-queue'] }), /overlapping/);
