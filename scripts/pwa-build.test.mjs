@@ -56,7 +56,7 @@ test('generated worker registers, controls reload, serves offline shell and neve
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin);
     await page.getByRole('navigation', { name: 'Public navigation' }).waitFor();
-    await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated');
+    await page.waitForFunction(() => navigator.serviceWorker.controller?.state === 'activated');
     await page.reload(); await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
     const state = await page.evaluate(async () => {
       await fetch('/api/pwa-synthetic-check');

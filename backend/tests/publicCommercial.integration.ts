@@ -107,6 +107,21 @@ test('V2-06B5A PostgreSQL pricing and public commercial intake', async (context)
     }), /no published price/);
   });
 
+  await context.test('invalid owner emails create neither a request nor an audit event', async () => {
+    const readCounts = async () => (await database.query(`
+      SELECT (SELECT count(*) FROM commercial_access_requests) AS requests,
+             (SELECT count(*) FROM commercial_access_request_events) AS events
+    `)).rows[0];
+    const before = await readCounts();
+    for (const email of [undefined, '', '  ', 'invalid', `${'a'.repeat(244)}@example.test`]) {
+      await assert.rejects(service.submitRequest({
+        businessName: 'Invalid Email Clinic', businessType: 'Clinic', contactName: 'Owner',
+        phone: '9876543210', email: email!, billingCycle: 'monthly', addOnKeys: ['module-inventory'],
+      }), /valid owner enrollment email is required/);
+    }
+    assert.deepEqual(await readCounts(), before);
+  });
+
   let requestId = '';
   await context.test('submission writes request and immutable snapshot without provisioning authority', async () => {
     const before = await database.query<{ state: string }>(`
@@ -117,7 +132,7 @@ test('V2-06B5A PostgreSQL pricing and public commercial intake', async (context)
     `);
     const receipt = await service.submitRequest({
       businessName: 'Integration Clinic', businessType: 'Clinic', contactName: 'Owner',
-      phone: '9876543210', email: 'owner@example.test', billingCycle: 'monthly',
+      phone: '9876543210', email: '  OWNER@EXAMPLE.TEST  ', billingCycle: 'monthly',
       planKey: null, addOnKeys: ['module-inventory'], note: 'Integration request',
     });
     requestId = receipt.receiptId;
@@ -125,6 +140,7 @@ test('V2-06B5A PostgreSQL pricing and public commercial intake', async (context)
     assert.equal(JSON.stringify(receipt).includes('9876543210'), false);
     const stored = await repository.getAccessRequest(requestId);
     assert.equal(stored?.normalizedPhone, '+919876543210');
+    assert.equal(stored?.email, 'owner@example.test');
     assert.equal(stored?.pricingSnapshot.items[0]?.priceMinor, '2500');
     const after = await database.query<{ state: string }>(`
       SELECT concat_ws(':',
@@ -135,7 +151,7 @@ test('V2-06B5A PostgreSQL pricing and public commercial intake', async (context)
     assert.equal(after.rows[0]?.state, before.rows[0]?.state);
     await assert.rejects(service.submitRequest({
       businessName: 'Duplicate Clinic', businessType: 'Clinic', contactName: 'Owner',
-      phone: '+919876543210', billingCycle: 'monthly', addOnKeys: ['module-inventory'],
+      phone: '+919876543210', email: 'duplicate-owner@example.test', billingCycle: 'monthly', addOnKeys: ['module-inventory'],
     }), /recent request already exists/);
   });
 

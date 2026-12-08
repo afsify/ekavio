@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import {
   formatInrMinor,
+  readOwnerEnrollmentEmail,
   type AccessRequestStatus,
   type OperatorAccessRequest,
   type OperatorPricing,
@@ -156,6 +157,7 @@ const RequestsWorkspace: React.FC = () => {
     },
   });
   const selected = requestQuery.data;
+  const ownerEmail = readOwnerEnrollmentEmail(selected?.email);
   const review=(body:{status?:'contacted'|'approved'|'rejected';internalNote?:string|null})=>{updateRequest.reset();setCommand({title:body.status?'Mark '+body.status:'Save note',submit:()=>updateRequest.mutate(body),facts:<><h3>{selected?.businessName}</h3><p>{selected?.publicReference} · {selected?.status} → {body.status??'unchanged'}</p><p>Internal note: {body.internalNote||'None'}</p><p>This changes only the reviewed intake record. Approval alone does not create an organization, paid subscription or onboarding authority.</p></>});};
   const transitions = selected?.status === 'pending'
     ? (['contacted', 'approved', 'rejected'] as const)
@@ -210,7 +212,7 @@ const RequestsWorkspace: React.FC = () => {
         <Input label="Search reference, business or contact" maxLength={120} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); setSelectedId(null); }} />
         <div className="pagination mt-3"><Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => { setPage(page - 1); setSelectedId(null); }}>Previous</Button><span>Page {page}</span><Button size="sm" variant="secondary" disabled={page * 25 >= (requestsQuery.data?.pagination.total ?? 0)} onClick={() => { setPage(page + 1); setSelectedId(null); }}>Next</Button></div>
         {requestsQuery.isError && <p className="text-[var(--error)]">{errorMessage(requestsQuery.error)}</p>}
-        <div className="grid gap-4 lg:grid-cols-[0.85fr_1.15fr]">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[0.85fr_1.15fr]">
           <div className="max-h-[680px] space-y-3 overflow-y-auto pr-1">
             {(requestsQuery.data?.data ?? []).map((request) => (
               <button
@@ -247,7 +249,7 @@ const RequestsWorkspace: React.FC = () => {
                 </div>
                 <div className="grid gap-3 text-sm sm:grid-cols-2">
                   <p className="public-reference sm:col-span-2">{selected.publicReference}</p>
-                  <div className="rounded-xl bg-[var(--surface)] p-4"><p className="text-xs muted">Contact</p><p className="mt-1 text-foreground">{selected.contactName}</p><p className="muted">{selected.contactPhone}</p><p className="muted">{selected.email ?? 'No email supplied'}</p></div>
+                  <div className="rounded-xl bg-[var(--surface)] p-4"><p className="text-xs muted">Contact</p><p className="mt-1 text-foreground">{selected.contactName}</p><p className="muted">{selected.contactPhone}</p><p className="mt-2 text-xs muted">Owner enrollment email</p><p className="break-all text-foreground">{ownerEmail ?? (selected.email?.trim() ? 'Invalid address on request' : 'No owner email supplied')}</p>{ownerEmail && selected.status !== 'activated' && <p className="text-xs muted">Unverified. Mailbox proof is required during owner setup.</p>}</div>
                   <div className="rounded-xl bg-[var(--surface)] p-4"><p className="text-xs muted">Submitted</p><p className="mt-1 text-foreground">{new Date(selected.createdAt).toLocaleString()}</p><p className="mt-2 capitalize muted">{selected.billingCycle} · {formatInrMinor(selected.subtotalMinor)}</p></div>
                 </div>
                 {selected.status !== 'approved' && selected.status !== 'activated' && <CommercialStepper steps={[{ label: 'Request', complete: true }, { label: selected.status === 'rejected' ? 'Rejected' : 'Contacted', complete: selected.status === 'contacted' || selected.status === 'rejected' }, { label: 'Approved', complete: false }, { label: 'Agreement', complete: false }, { label: 'Payment settled', complete: false }, { label: 'Onboarding', complete: false }, { label: 'Activated', complete: false }]} />}

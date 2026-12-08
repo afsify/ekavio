@@ -8,6 +8,12 @@ Migration 023 records only a SHA-256 digest and binds the challenge to the invit
 
 The mailbox fragment is removed before API submission and held in component memory. Inspection is read-only, so a mail preview cannot create an account. The completion request accepts only mailbox proof, a password and branch timezone. It validates proof before hashing and repeats proof and authorization checks under locks. The canonical provisioning transaction preserves payment history, agreement transitions, plan and add-on entitlements, branch scope, owner membership and seat enforcement. It inserts an email-first user with no legacy phone login, stores the existing required commercial phone separately as contact, claims the verified address under the existing unique index, and consumes both credentials. The existing commercial check for collision with a legacy login phone remains. A conflict rolls back all writes. Completion does not issue a session or link an existing account. The user explicitly signs in. Staff invitation acceptance and existing identity and recovery operations are unchanged.
 
+## Owner email readiness
+
+New public access requests require a normalized owner enrollment email. Agreement finalization checks that address under the approved request row lock before creating an agreement or its event. The address is unverified until the existing mailbox challenge succeeds. Optional billing email cannot satisfy the owner enrollment requirement.
+
+For historical approved requests without a valid owner email and without an agreement, the owner submits a corrected request through ordinary intake and approval. Requests that already have agreements retain their commercial history and require separate operator resolution. The readiness check leaves historical status and payment records intact.
+
 ## Release and rollback boundary
 
 Migration 023 is additive. It does not disable the pre-ID-01B completion handler. Before any hosted cutover, block write traffic to the commercial completion endpoint at ingress across all revisions and drain in-flight requests. Apply and verify migrations through 023, deploy the matching backend and frontend, confirm old revisions cannot receive requests, and validate both the rejection of the legacy body and a full synthetic setup. Reopen the endpoint only after those checks receive separate approval. Old handoff URLs can request mail through the updated frontend when an approved address exists.

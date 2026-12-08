@@ -10,6 +10,7 @@ import type {
   PublicQuoteInput,
 } from '../schemas/publicCommercialSchemas.js';
 import { AppError } from '../utils/AppError.js';
+import { normalizeEmail } from './identityPolicy.js';
 
 export interface CommercialOfferPricingRecord {
   pricingMode?: 'fixed' | 'contact';
@@ -58,7 +59,7 @@ export interface StoredAccessRequestInput {
   contactName: string;
   contactPhone: string;
   normalizedPhone: string;
-  email: string | null;
+  email: string;
   billingCycle: BillingCycle;
   selectedPlanKey: string | null;
   selectedAddOnKeys: string[];
@@ -242,6 +243,12 @@ export const createPublicCommercialService = (
     },
 
     async submitRequest(input: PublicAccessRequestInput) {
+      let email: string;
+      try {
+        email = normalizeEmail(input.email);
+      } catch {
+        throw new AppError('A valid owner enrollment email is required', 400);
+      }
       let normalizedPhone: string | null;
       try {
         normalizedPhone = normalizePhone(input.phone, { defaultCallingCode: '91' });
@@ -258,7 +265,7 @@ export const createPublicCommercialService = (
         contactName: input.contactName,
         contactPhone: input.phone,
         normalizedPhone,
-        email: input.email?.toLocaleLowerCase('en-US') ?? null,
+        email,
         billingCycle: input.billingCycle,
         selectedPlanKey: input.planKey ?? null,
         selectedAddOnKeys: [...input.addOnKeys].sort(),

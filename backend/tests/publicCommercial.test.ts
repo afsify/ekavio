@@ -153,7 +153,7 @@ test('fixed/contact schema is explicit, closed and backward compatible', () => {
 test('stale review fingerprint rejects submission without persisting a request', async () => {
   const repository = new MemoryRepository();
   const service = createPublicCommercialService(repository, { now: () => at });
-  await assert.rejects(service.submitRequest({ businessName: 'Disposable business', businessType: 'Shop', contactName: 'QA owner', phone: '+919876543210', billingCycle: 'monthly', addOnKeys: ['module-inventory'], quoteFingerprint: '0'.repeat(64) }), /Pricing changed/);
+  await assert.rejects(service.submitRequest({ businessName: 'Disposable business', businessType: 'Shop', contactName: 'QA owner', phone: '+919876543210', email: 'stale-quote@example.test', billingCycle: 'monthly', addOnKeys: ['module-inventory'], quoteFingerprint: '0'.repeat(64) }), /Pricing changed/);
   assert.equal(repository.created.length, 0);
 });
 
@@ -183,7 +183,9 @@ test('strict request validation rejects malformed PII, oversized fields, invalid
   };
   assert.equal(publicAccessRequestSchema.safeParse(valid).success, true);
   assert.equal(publicAccessRequestSchema.safeParse({ ...valid, businessName: 'x'.repeat(161) }).success, false);
-  assert.equal(publicAccessRequestSchema.safeParse({ ...valid, email: 'invalid' }).success, false);
+  for (const email of [undefined, '', '  ', 'invalid', `${'a'.repeat(244)}@example.test`]) {
+    assert.equal(publicAccessRequestSchema.safeParse({ ...valid, email }).success, false);
+  }
   assert.equal(publicAccessRequestSchema.safeParse({ ...valid, subtotalMinor: '1' }).success, false);
   assert.equal(publicAccessRequestSchema.safeParse({ ...valid, addOnKeys: [] }).success, false);
 });
@@ -198,6 +200,7 @@ test('valid access request stores a server quote and returns only a safe receipt
   });
   assert.equal(repository.created.length, 1);
   assert.equal(repository.created[0]?.normalizedPhone, '+919876543210');
+  assert.equal(repository.created[0]?.email, 'owner@example.test');
   assert.equal(repository.created[0]?.subtotalMinor, '2500');
   assert.equal(repository.created[0]?.pricingSnapshot.items[0]?.priceMinor, '2500');
   assert.equal(repository.organizationCreates, 0);

@@ -1,3 +1,15 @@
+import { z } from 'zod';
+
+export const ownerEnrollmentEmailSchema = z.string().trim()
+  .email('Enter a valid owner enrollment email')
+  .max(254, 'Use an email of 254 characters or fewer')
+  .toLowerCase();
+
+export function readOwnerEnrollmentEmail(value: unknown): string | null {
+  const result = ownerEnrollmentEmailSchema.safeParse(value);
+  return result.success ? result.data : null;
+}
+
 export type BillingCycle = 'monthly' | 'yearly';
 export type OfferType = 'plan' | 'add_on';
 export type AccessRequestStatus = 'pending' | 'contacted' | 'approved' | 'rejected' | 'activated';
