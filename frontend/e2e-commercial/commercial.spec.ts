@@ -117,7 +117,7 @@ test('operator owner email readiness fits four viewports and all themes', async 
     await expect(page.getByRole('button', { name: 'Finalize agreement', exact: true })).toBeEnabled();
     for (const width of [320, 390, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), { message: `Operator agreement at ${width}px in ${theme} mode` }).toBe(true);
     }
   }
 

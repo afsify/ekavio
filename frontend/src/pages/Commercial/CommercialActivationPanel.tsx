@@ -218,14 +218,14 @@ export const CommercialActivationPanel: React.FC<{
 
   if (!bundle) {
     return (
-      <div className="space-y-5 rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-5"><fieldset className="page-stack min-w-0" disabled={Boolean(command)||busy||uncertainWrite(actionError)}>
+      <div className="-mx-5 space-y-5 rounded-2xl border border-indigo-500/20 bg-indigo-500/5 px-2 py-5 sm:mx-0 sm:px-5"><fieldset className="page-stack min-w-0" disabled={Boolean(command)||busy||uncertainWrite(actionError)}>
         <CommercialStepper steps={[{ label: 'Request', complete: true }, { label: 'Approved', complete: true }, { label: 'Agreement', complete: false }, { label: 'Payment settled', complete: false }, { label: 'Onboarding issued', complete: false }, { label: 'Activated', complete: false }]} />
         {!ownerEmail && <p id={readinessMessageId} className="text-sm text-foreground">This request needs a valid owner enrollment email before finalization. Ask the owner to submit a corrected access request for approval.</p>}
         <div>
           <h4 className="font-bold text-foreground">Finalize commercial agreement</h4>
           <p className="mt-1 text-xs muted">Current list pricing is recalculated by the backend. Enter the negotiated total in INR rupees.</p>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="text-sm text-foreground">Billing cycle
             <select value={billingCycle} onChange={(event) => setBillingCycle(event.target.value as typeof billingCycle)} className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-foreground"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
           </label>
@@ -234,8 +234,8 @@ export const CommercialActivationPanel: React.FC<{
           </label>
           <Input label="Agreed total ₹" inputMode="decimal" value={agreedTotalMinor} onChange={(event) => setAgreedTotalMinor(event.target.value)} />
           <Input label="Adjustment / complimentary reason" maxLength={500} value={adjustmentReason} onChange={(event) => setAdjustmentReason(event.target.value)} />
-          <Input label="Subscription starts" type="datetime-local" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} />
-          <Input label="Subscription ends" type="datetime-local" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} />
+          <Input label="Subscription starts" type="datetime-local" className="px-1.5 sm:px-4" value={startsAt} onChange={(event) => setStartsAt(event.target.value)} />
+          <Input label="Subscription ends" type="datetime-local" className="px-1.5 sm:px-4" value={endsAt} onChange={(event) => setEndsAt(event.target.value)} />
         </div>
         <div>
           <p className="mb-2 text-sm font-semibold text-foreground">Final add-ons</p>
