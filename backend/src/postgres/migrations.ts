@@ -21,7 +21,7 @@ export interface MigrationStatus {
 export const defaultMigrationsDirectory = (): string =>
   path.resolve(process.cwd(), 'postgres', 'migrations');
 
-const readMigrations = async (directory: string): Promise<MigrationDefinition[]> => {
+export const readMigrations = async (directory = defaultMigrationsDirectory()): Promise<MigrationDefinition[]> => {
   const names = (await fs.readdir(directory)).filter((name) => migrationPattern.test(name)).sort();
   if (names.length === 0) {
     throw new Error('No PostgreSQL migrations were found');
