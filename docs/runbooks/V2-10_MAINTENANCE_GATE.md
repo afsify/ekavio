@@ -8,6 +8,10 @@ An independent ingress restriction covering the live Render Free backend has not
 
 Keep Render Auto-Deploy and PR previews off. Before a separately approved guarded deploy, verify the pinned SHA, source endpoint, deployment metadata and a way to keep the direct origin and every other origin closed while changing revisions. A Free service resume does not select a new deploy. The Docker probe uses /health/live in maintenance and /health/ready otherwise. Render's external probe is configured separately: qualify and approve /health/live for the held deploy before relying on it. Once normal mode is active, verify /health/ready independently and separately approve restoring the external readiness probe. A successful liveness probe means only that the closed listener started.
 
+For first activation of a separate, fresh synthetic environment, see the
+[Fresh Synthetic Staging runbook](V2-10_FRESH_SYNTHETIC_STAGING.md). The outage,
+ingress and recovery requirements below still apply to the historical source.
+
 ## Synthetic acceptance
 
 From the backend directory, the usual npm test command includes the process-level gate tests. Build the backend before running the named rehearsal. Set POSTGRES_MAINTENANCE_TLS_URL privately to the postgres maintenance database on the exact owned disposable loopback instance, with sslmode=verify-full and its synthetic sslrootcert. Run:
