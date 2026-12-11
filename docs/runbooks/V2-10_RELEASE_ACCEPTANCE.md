@@ -7,6 +7,10 @@ Use [evidence](../reviews/V2-10_FINAL_ACCEPTANCE.md),
 [inventory](../reviews/V2-10_PRODUCT_INVENTORY.json) and
 [prioritized actions](../reviews/V2-10_GO_NO_GO.md).
 
+For a new, empty Neon Free project and separate Render Free synthetic staging,
+follow [fresh synthetic staging](V2-10_FRESH_SYNTHETIC_STAGING.md). Existing
+hosted recovery and release gates remain in force.
+
 ## Preserve and classify
 
 Verify main/status/HEAD/origin/fresh remote and the existing checkpoint; do not
