@@ -1,0 +1,3 @@
+backend/postgres/migrations/*.sql text eol=lf
+scripts/maintenance-gate-ci.sh text eol=lf
+scripts/maintenance-gate-docker-ci.sh text eol=lf

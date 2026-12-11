@@ -20,6 +20,7 @@
     "test:analytics-notifications": "tsx --test tests/analyticsNotifications.integration.ts",
     "notifications:prune": "node dist/scripts/notificationPrune.js",
     "test:postgres": "tsx --test tests/postgres.integration.ts",
+    "test:maintenance-gate": "tsx --test --test-concurrency=1 tests/maintenanceGate.integration.ts",
     "test:parity": "tsx --test tests/persistenceParity.integration.ts",
     "test:preflight": "tsx --test tests/postgres.integration.ts",
     "test:cutover": "tsx --test tests/identityCutover.integration.ts",

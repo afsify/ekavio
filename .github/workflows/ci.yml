@@ -97,6 +97,15 @@ jobs:
         working-directory: backend
         run: npm run build
 
+      - name: Test production maintenance gate with disposable TLS PostgreSQL
+        working-directory: backend
+        timeout-minutes: 5
+        run: bash ../scripts/maintenance-gate-ci.sh
+
+      - name: Accept production backend Docker image in isolation
+        timeout-minutes: 15
+        run: timeout --kill-after=90s 12m bash scripts/maintenance-gate-docker-ci.sh
+
       - name: Migrate PostgreSQL from zero
         working-directory: backend
         run: npm run db:migrate
