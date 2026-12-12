@@ -68,13 +68,25 @@ on partial failure, record the ledger, and obtain approval before resuming.
 
 With separately approved synthetic bootstrap, use the existing
 `npm run staging:bootstrap` on the new target only, in a one-off staging
-operator process outside the production runtime. Review its operator, branch,
-Pilot Core and catalogue effects. Use canonical entitlements and explicit
-seat capacity for any further fixtures. PostgreSQL remains the runtime
-authority. Record fresh-install state without a fabricated legacy latch,
-history, payment or parity receipt. Use dedicated credentials, keep migration
-and runtime access separate, and keep bootstrap inputs out of hosted
-application configuration and shared logs.
+operator process outside the production runtime. Before running it, verify
+the exact hosted target and keep application writers and migration jobs
+stopped. The command checks the canonical 001–024 ledger, the four
+migration-seeded modules and add-ons with their exact links, and that the
+remaining application tables are empty. This check does not replace the
+operator-side target verification or writer freeze. Review the operator,
+branch, Pilot Core and catalogue effects. The bootstrap establishes the Pilot Core
+trial before admitting the first licensed membership. It uses the reviewed
+synthetic phone and password through the existing phone sign-in path. Email
+identity requires the normal mailbox-proof flow. A populated target or
+partial installation stops bootstrap. After an error or uncertain result,
+inspect the target with separate approval before any further action. The
+command does not reconcile an existing installation.
+
+Use canonical entitlements and explicit seat capacity for further fixtures.
+The PostgreSQL operational-authority row records the fresh staging runtime
+direction. Preserve the separate commercial and historical recovery gates.
+Use dedicated credentials, keep migration and runtime access separate, and
+keep bootstrap inputs out of hosted application configuration and shared logs.
 
 ### 4. Qualify the release privately
 
