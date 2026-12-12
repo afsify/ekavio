@@ -118,6 +118,11 @@ jobs:
         working-directory: backend
         run: npm run test:postgres
 
+      - name: Test fresh synthetic staging bootstrap on disposable PostgreSQL
+        working-directory: backend
+        timeout-minutes: 3
+        run: npm run test:staging-bootstrap
+
       - name: Test organization seat capacity and concurrency
         working-directory: backend
         run: npm run test:seat-capacity
