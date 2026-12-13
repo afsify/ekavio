@@ -14,8 +14,13 @@ api=https://api.ekavio.test:8443
 
 # Only these fixed phase names and deliberately selected metadata reach GitHub.
 exec 3>&1
+exec >/dev/null 2>&1
 phase=preflight
-trap 'printf "FAIL %s\n" "$phase" >&3' ERR
+scratch=''
+source "$(dirname -- "$0")/private-release-runtime.sh"
+trap 'finish_rehearsal "$?"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 [[ "${GITHUB_REPOSITORY:-}" == afsify/ekavio && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]
 [[ "$(uname -m)" == x86_64 && -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}" ]]
@@ -33,7 +38,8 @@ harness="$(cd -- "$(dirname -- "$0")/.." && pwd -P)"
 [[ -z "$(git -C "$application" status --porcelain)" ]]
 scratch_parent="$(cd -- "$RUNNER_TEMP" && pwd -P)"
 scratch="$(mktemp -d "$scratch_parent/ekavio-rehearsal-XXXXXXXX")"
-owner="$(basename "$scratch" | tr '[:upper:]' '[:lower:]')"
+owner="${scratch##*/}"
+owner="${owner,,}"
 label="org.ekavio.release-rehearsal=$owner"
 image="$owner:production"
 postgres="$owner-pg"
@@ -46,42 +52,32 @@ volume="$owner-data"
 network="$owner"
 d() { timeout --foreground --kill-after=5s 25s docker "$@"; }
 run() { timeout --foreground --kill-after=5s "$1" docker "${@:2}"; }
-cleanup() {
-  local result=$? kind listing id
-  trap - EXIT ERR
-  for kind in container volume network image; do
-    if ! listing="$(d "$kind" ls --all --quiet --filter "label=$label" 2>/dev/null)"; then
-      # Network and volume listing do not accept --all.
-      if ! listing="$(d "$kind" ls --quiet --filter "label=$label")"; then result=1; continue; fi
-    fi
-    for id in $listing; do
-      if [[ "$kind" == container ]]; then d container rm -fv "$id" || result=1
-      else d "$kind" rm "$id" || result=1; fi
-    done
-    if [[ "$kind" == container ]]; then
-      listing="$(d container ls -aq --filter "label=$label")" || result=1
-    else listing="$(d "$kind" ls -q --filter "label=$label")" || result=1; fi
-    [[ -z "$listing" ]] || result=1
-  done
-  if [[ "$scratch" == "$scratch_parent"/ekavio-rehearsal-* && -d "$scratch" && ! -L "$scratch" ]]; then
-    rm -rf -- "$scratch" || result=1
-  else result=1; fi
-  if (( result )); then printf 'FAIL %s or cleanup\n' "$phase" >&3
-  else printf 'PASS owned resource cleanup\n' >&3; fi
-  exit "$result"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 exec >"$scratch/private.log" 2>&1
 
 phase='build and stage dependencies'
 mkdir "$scratch/source" "$scratch/canonical" "$scratch/mount" "$scratch/mount/db" "$scratch/mount/mail"
 chmod 755 "$scratch/mount" "$scratch/mount/db" "$scratch/mount/mail"
-git -C "$application" archive "$release" backend frontend | tar -x -C "$scratch/source"
+git -c core.autocrlf=false -C "$application" archive "$release" backend frontend | tar -x -C "$scratch/source"
+
+phase='public-build-manifest-permissions'
+normalize_backend_manifests "$scratch/source" "$application" "$release"
+pass_stage
+
+phase='build and stage dependencies'
 for dep in "$pg_image" "$mail_image" "$browser_image"; do run 180s pull --platform linux/amd64 "$dep"; done
 run 360s build --target production --label "$label" --label "org.opencontainers.image.revision=$release" --tag "$image" "$scratch/source/backend"
 [[ "$(d image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{.Config.User}}' "$image")" == "$release node" ]]
+
+phase='production-image-nonroot-manifest-readability'
+d run --rm --pull=never --label "$label" --network none --security-opt no-new-privileges \
+  --no-healthcheck "$image" node -e '
+    const { readFileSync } = require("node:fs");
+    if (process.getuid() === 0) process.exit(1);
+    for (const name of ["package.json", "package-lock.json"]) readFileSync("/app/" + name);
+  '
+pass_stage
+
+phase='build and stage dependencies'
 run 210s run --rm --name "$stage" --label "$label" --pull=never --user "$(id -u):$(id -g)" \
   --env HOME=/tmp --env VITE_API_URL="$api/api" --env VITE_SOCKET_URL="$api" \
   --mount "type=bind,source=$scratch/source/frontend,target=/work" --workdir /work "$browser_image" \
@@ -246,7 +242,6 @@ diff -qr --no-dereference "$scratch/canonical" "$scratch/packaged"
 check manifest "$digest"
 printf 'PASS canonical migrations 24 %s\n' "$digest" >&3
 
-phase='maintenance and fail-closed startup'
 start_app() {
   d run -d "${inside[@]}" --name "$app" --network-alias app "$@" "$image"
 }
@@ -264,25 +259,7 @@ blocked() {
   [[ "$(d logs "$app" 2>&1)" == 'Server startup failed' ]]
   d rm "$app"
 }
-start_app --env "EKAVIO_DEPLOYMENT_REVISION=$release" --env EKAVIO_OPERATING_MODE=maintenance
-healthy
-check maintenance "$release"
-d stop "$app"; d rm "$app"
-check ledger 0
-blocked "${normal[@]}" "${approval[@]}"
-check migrate 21
-check ledger 21
-blocked "${normal[@]}" "${approval[@]}"
-run 100s exec "$probe" npm run db:migrate
-check ledger 24
-blocked "${normal[@]}"
-blocked "${normal[@]}" --env "EKAVIO_NORMAL_RELEASE=$release:$(printf '%064d' 0)"
-check corrupt
-blocked "${normal[@]}" "${approval[@]}"
-check ledger corrupt
-check recover
-check ledger 24
-printf 'PASS maintenance and fail-closed startup\n' >&3
+rehearse_startup_holds
 
 phase='initial synthetic bootstrap and licensed seat'
 run 70s run --rm "${inside[@]}" --env-file "$scratch/app.env" --env-file "$scratch/bootstrap.env" "${ca[@]}" \
@@ -291,10 +268,13 @@ run 45s exec -i "$probe" node --input-type=module - < "$harness/scripts/private-
 check ledger 24
 printf 'PASS synthetic bootstrap and licensed seat\n' >&3
 
-phase='production HTTPS browser'
+phase='approved-normal-startup'
 start_app "${normal[@]}" "${approval[@]}"
 healthy
 check normal
+pass_stage
+
+phase='production HTTPS browser'
 egress "$app" deny
 d run -d "${inside[@]}" --name "$client" --user "$(id -u):$(id -g)" --env HOME=/tmp/browser-home \
   --env NODE_EXTRA_CA_CERTS=/tmp/maintenance-ca.crt --env-file "$scratch/client.env" \
@@ -322,4 +302,3 @@ grep -E '^PASS browser [a-zA-Z0-9 .,()-]+$' "$scratch/browser.receipt" >&3
 grep -Fxq 'PASS browser acceptance' "$scratch/browser.receipt"
 egress "$witness" witness
 printf 'PASS production HTTPS browser acceptance\n' >&3
-phase='cleanup'
