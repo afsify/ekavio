@@ -1,0 +1,35 @@
+name: Private production release rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed_harness_sha:
+        description: Exact independently approved default-branch rehearsal revision
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ekavio-private-release-rehearsal
+  cancel-in-progress: false
+jobs:
+  rehearsal:
+    if: github.repository == 'afsify/ekavio' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out reviewed rehearsal tooling
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: harness
+      - name: Check out the independently approved application
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 2b1b99b75973bd0a060cf2f1a70d9e2352187e10
+          persist-credentials: false
+          path: application
+      - name: Rehearse the synthetic release
+        env:
+          REVIEWED_HARNESS_SHA: ${{ inputs.reviewed_harness_sha }}
+        run: bash harness/scripts/private-release-rehearsal.sh application
