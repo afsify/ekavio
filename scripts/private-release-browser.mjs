@@ -6,7 +6,10 @@ import { createServer } from 'node:https';
 import { createRequire } from 'node:module';
 import { connect } from 'node:net';
 import { extname, resolve, sep } from 'node:path';
-import { createRequestBudget, matchesMailboxMessage, parseMailboxAction } from './private-release-contracts.mjs';
+import {
+  createOwnerCheckpoints, createRequestBudget, matchesApiResponse, matchesMailboxMessage,
+  parseMailboxAction, verifyOwnerHandoff, waitForApiAction,
+} from './private-release-contracts.mjs';
 
 const require = createRequire('/work/package.json');
 const { chromium, request, expect } = require('@playwright/test');
@@ -98,24 +101,29 @@ const scope = (actor, org = actor.organizationId, branch = actor.branchId) => ({
   'x-tenant-id': org,
   'x-branch-id': branch,
 });
-const endpoint = (response, path) => response.url() === api + path && response.request().method() === 'POST';
+const endpoint = (response, path) => matchesApiResponse(response, api, path);
 const randomMail = () => randomUUID() + '@example.invalid';
 const credential = () => randomUUID() + '-qa!';
-async function mailbox(address, purpose) {
+async function mailboxMessage(address, purpose, recordStatus) {
   for (let attempt = 0; attempt < 40; attempt++) {
     const received = await fetch('http://mail:8025/api/v1/messages', { signal: AbortSignal.timeout(3500) });
+    recordStatus?.(received.status);
     assert.equal(received.status, 200);
     const message = (await received.json()).messages.find((item) =>
       matchesMailboxMessage(item, purpose, address));
     if (message) {
       const response = await fetch('http://mail:8025/api/v1/message/' + encodeURIComponent(message.ID),
         { signal: AbortSignal.timeout(3500) });
+      recordStatus?.(response.status);
       assert.equal(response.status, 200);
-      return parseMailboxAction(await response.json(), purpose, site);
+      return response.json();
     }
     await new Promise((done) => setTimeout(done, 250));
   }
   throw new Error('Missing synthetic message');
+}
+async function mailbox(address, purpose) {
+  return parseMailboxAction(await mailboxMessage(address, purpose), purpose, site);
 }
 async function uiLogin(page, identifier, secret) {
   await page.goto(site + '/login');
@@ -130,8 +138,9 @@ async function uiLogin(page, identifier, secret) {
   await expect(page).toHaveURL(/dashboard/);
   return actor;
 }
-async function apiLogin(client, identifier, secret) {
+async function apiLogin(client, identifier, secret, recordStatus) {
   const response = await client.post(api + '/api/auth/login', { data: { identifier, password: secret } });
+  recordStatus?.(response.status());
   assert.equal(response.status(), 200);
   return response.json();
 }
@@ -151,75 +160,145 @@ async function ownerEnrollment(page, browser, http, operator) {
   const email = randomMail();
   const name = 'Synthetic rehearsal customer';
   const auth = scope(operator);
-  const pricing = await http.put(api + '/api/billing/operator/public-pricing/plan/pilot-core', {
-    headers: auth, data: { pricingMode: 'fixed', currency: 'INR', monthlyPriceMinor: '10000',
-      yearlyPriceMinor: '100000', published: true, displayOrder: 0, marketingLabel: null },
+  const checkpoint = createOwnerCheckpoints(console.log);
+  await checkpoint('owner-pricing', async (recordStatus) => {
+    const pricing = await http.put(api + '/api/billing/operator/public-pricing/plan/pilot-core', {
+      headers: auth, data: { pricingMode: 'fixed', currency: 'INR', monthlyPriceMinor: '10000',
+        yearlyPriceMinor: '100000', published: true, displayOrder: 0, marketingLabel: null },
+    });
+    recordStatus(pricing.status());
+    assert.equal(pricing.status(), 200);
   });
-  assert.equal(pricing.status(), 200);
-  const receipt = await http.post(api + '/api/public/access-requests', {
-    data: { businessName: name, businessType: 'Clinic', contactName: 'Synthetic owner',
-      phone: '+12025550134', email, billingCycle: 'monthly', planKey: 'pilot-core', addOnKeys: [] },
+
+  const intake = await checkpoint('owner-intake', async (recordStatus) => {
+    const receipt = await http.post(api + '/api/public/access-requests', {
+      data: { businessName: name, businessType: 'Clinic', contactName: 'Synthetic owner',
+        phone: '+12025550134', email, billingCycle: 'monthly', planKey: 'pilot-core', addOnKeys: [] },
+    });
+    recordStatus(receipt.status());
+    assert.equal(receipt.status(), 201);
+    const { data } = await receipt.json();
+    assert.match(data.receiptId, /^[0-9a-f-]{36}$/);
+    assert.match(data.publicReference, /^EV-REQ-[A-F0-9]{32}$/);
+    return data;
   });
-  assert.equal(receipt.status(), 201);
-  const reference = (await receipt.json()).data.publicReference;
-  await page.getByRole('link', { name: 'Commercial Intake', exact: true }).click();
-  await page.getByLabel('Search reference, business or contact').fill(reference);
-  await page.getByRole('button', { name: new RegExp(name) }).click();
-  await reviewed(page, 'Mark approved');
-  await expect(page.getByRole('heading', { name: 'Finalize commercial agreement' })).toBeVisible();
-  await expect(page.getByText('Unverified. Mailbox proof is required during owner setup.')).toBeVisible();
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 30);
+
+  await checkpoint('owner-intake-navigation', async () => {
+    await page.getByRole('link', { name: 'Commercial Intake', exact: true }).click();
+    await page.getByLabel('Search reference, business or contact').fill(intake.publicReference);
+    await page.getByRole('button', { name: new RegExp(name) }).click();
+  });
+  const requestPath = '/api/billing/operator/access-requests/' + intake.receiptId;
+  await checkpoint('owner-approval', async (recordStatus) => {
+    const approval = await waitForApiAction(page, api, requestPath, () => reviewed(page, 'Mark approved'), 'PATCH');
+    recordStatus(approval.status());
+    assert.equal(approval.status(), 200);
+    await expect(page.getByRole('heading', { name: 'Finalize commercial agreement' })).toBeVisible();
+    await expect(page.getByText('Unverified. Mailbox proof is required during owner setup.')).toBeVisible();
+  });
+
   const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  await page.getByLabel('Agreed total ₹', { exact: true }).fill('100');
-  await page.getByLabel('Adjustment / complimentary reason').fill('Synthetic rehearsal approval');
-  await page.getByLabel('Subscription starts').fill(local(start));
-  await page.getByLabel('Subscription ends').fill(local(end));
-  await reviewed(page, 'Finalize agreement');
-  await expect(page.getByRole('heading', { name: 'Record manual payment' })).toBeVisible();
-  await page.getByLabel('Amount ₹', { exact: true }).fill('100');
-  await page.getByLabel('Safe reference (optional)').fill('Synthetic sandbox record, no real funds');
-  await page.getByLabel('Paid at').fill(local(new Date()));
-  await reviewed(page, 'Record payment');
-  const invitation = page.waitForResponse((r) => r.url().endsWith('/onboarding-invitations') && r.request().method() === 'POST');
-  await reviewed(page, 'Generate onboarding link');
-  const invitationResponse = await invitation;
-  assert.equal(invitationResponse.status(), 201);
-  const handoff = new URL((await invitationResponse.json()).data.onboardingPath, site);
-  assert.equal(handoff.origin, site);
-  assert.equal(handoff.pathname, '/onboarding');
-  assert.match(handoff.hash, /^#token=[A-Za-z0-9_-]{43}$/);
+  const agreementId = await checkpoint('owner-agreement', async (recordStatus) => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 30);
+    await page.getByLabel('Agreed total ₹', { exact: true }).fill('100');
+    await page.getByLabel('Adjustment / complimentary reason').fill('Synthetic rehearsal approval');
+    await page.getByLabel('Subscription starts').fill(local(start));
+    await page.getByLabel('Subscription ends').fill(local(end));
+    const agreement = await waitForApiAction(page, api, requestPath + '/agreement',
+      () => reviewed(page, 'Finalize agreement'));
+    recordStatus(agreement.status());
+    assert.equal(agreement.status(), 201);
+    const { data } = await agreement.json();
+    assert.match(data.agreement.id, /^[0-9a-f-]{36}$/);
+    assert.equal(data.agreement.agreedTotalMinor, '10000');
+    await expect(page.getByRole('heading', { name: 'Record manual payment' })).toBeVisible();
+    return data.agreement.id;
+  });
+
+  const agreementPath = '/api/billing/operator/agreements/' + agreementId;
+  await checkpoint('owner-settlement', async (recordStatus) => {
+    await page.getByLabel('Amount ₹', { exact: true }).fill('100');
+    await page.getByLabel('Safe reference (optional)').fill('Synthetic sandbox record, no real funds');
+    await page.getByLabel('Paid at').fill(local(new Date()));
+    const payment = await waitForApiAction(page, api, agreementPath + '/payments', () => reviewed(page, 'Record payment'));
+    recordStatus(payment.status());
+    assert.equal(payment.status(), 201);
+    const { data } = await payment.json();
+    assert.equal(data.confirmedTotalMinor, '10000');
+    assert.equal(data.settlementSatisfied, true);
+  });
+
+  const handoff = await checkpoint('owner-invitation', async (recordStatus) => {
+    const invitation = await waitForApiAction(page, api, agreementPath + '/onboarding-invitations',
+      () => reviewed(page, 'Generate onboarding link'));
+    recordStatus(invitation.status());
+    assert.equal(invitation.status(), 201);
+    const link = new URL((await invitation.json()).data.onboardingPath, site);
+    assert.equal(link.origin, site);
+    assert.equal(link.pathname, '/onboarding');
+    assert.match(link.hash, /^#token=[A-Za-z0-9_-]{43}$/);
+    return link;
+  });
+
   const setupContext = await browser.newContext();
-  const setup = await setupContext.newPage();
   const secret = credential();
   try {
-    await setup.goto(handoff.href);
-    await expect(setup.getByLabel('Password', { exact: true })).toHaveCount(0);
-    const denied = await http.post(api + '/api/public/onboarding/complete', {
-      data: { mailboxToken: new URLSearchParams(handoff.hash.slice(1)).get('token'), password: secret, timezone: 'Asia/Kolkata' },
+    const setup = await setupContext.newPage();
+    await checkpoint('owner-handoff-inspection', (recordStatus) =>
+      verifyOwnerHandoff(setup, expect, api, handoff.href, name, recordStatus));
+    await checkpoint('owner-reject-handoff-completion', async (recordStatus) => {
+      const denied = await http.post(api + '/api/public/onboarding/complete', {
+        data: { mailboxToken: new URLSearchParams(handoff.hash.slice(1)).get('token'), password: secret, timezone: 'Asia/Kolkata' },
+      });
+      recordStatus(denied.status());
+      assert.equal(denied.status(), 410);
     });
-    assert.equal(denied.status(), 410);
-    await setup.getByRole('button', { name: 'Send setup link' }).click();
-    await expect(setup.getByRole('status').filter({ hasText: 'Check your inbox' })).toBeVisible();
-    const url = await mailbox(email, 'commercial_owner_setup');
-    await setup.goto(url);
-    await expect(setup).toHaveURL(/onboarding$/);
-    await setup.getByLabel('Password', { exact: true }).fill(secret);
-    await setup.getByLabel('Confirm password', { exact: true }).fill(secret);
-    await setup.getByRole('button', { name: 'Create my workspace' }).click();
-    await expect(setup).toHaveURL(/login$/);
-    const replay = setup.waitForResponse((r) => r.url().endsWith('/onboarding/inspect-mailbox'));
-    await setup.goto(url);
-    assert.equal((await replay).status(), 410);
+
+    await checkpoint('owner-mailbox-request', async (recordStatus) => {
+      const response = await waitForApiAction(setup, api, '/api/public/onboarding/request-mailbox',
+        () => setup.getByRole('button', { name: 'Send setup link' }).click());
+      recordStatus(response.status());
+      assert.equal(response.status(), 202);
+      await expect(setup.getByRole('status').filter({ hasText: 'Check your inbox' })).toBeVisible();
+    });
+    const purpose = 'commercial_owner_setup';
+    const message = await checkpoint('owner-mailbox-delivery', (recordStatus) => mailboxMessage(email, purpose, recordStatus));
+    const url = await checkpoint('owner-mailbox-link', () => parseMailboxAction(message, purpose, site));
+    const inspectPath = '/api/public/onboarding/inspect-mailbox';
+    await checkpoint('owner-proof-inspection', async (recordStatus) => {
+      const response = await waitForApiAction(setup, api, inspectPath, () => setup.goto(url));
+      recordStatus(response.status());
+      assert.equal(response.status(), 200);
+      await expect(setup).toHaveURL(/onboarding$/);
+      await expect(setup.getByLabel('Password', { exact: true })).toBeVisible();
+    });
+    await checkpoint('owner-account-completion', async (recordStatus) => {
+      await setup.getByLabel('Password', { exact: true }).fill(secret);
+      await setup.getByLabel('Confirm password', { exact: true }).fill(secret);
+      const response = await waitForApiAction(setup, api, '/api/public/onboarding/complete',
+        () => setup.getByRole('button', { name: 'Create my workspace' }).click());
+      recordStatus(response.status());
+      assert.equal(response.status(), 201);
+      await expect(setup).toHaveURL(/login$/);
+    });
+    await checkpoint('owner-replay-rejection', async (recordStatus) => {
+      const response = await waitForApiAction(setup, api, inspectPath, () => setup.goto(url));
+      recordStatus(response.status());
+      assert.equal(response.status(), 410);
+    });
   } finally {
     await setupContext.close();
   }
-  const actor = await apiLogin(http, email, secret);
-  assert.equal(actor.role, 'owner');
-  assert.equal(actor.platformOperator, false);
-  assert.notEqual(actor.organizationId, operator.organizationId);
+
+  const actor = await checkpoint('owner-login', (recordStatus) => apiLogin(http, email, secret, recordStatus));
+  await checkpoint('owner-authority', () => {
+    assert.equal(actor.role, 'owner');
+    assert.equal(actor.platformOperator, false);
+    assert.notEqual(actor.organizationId, operator.organizationId);
+  });
   return actor;
 }
 

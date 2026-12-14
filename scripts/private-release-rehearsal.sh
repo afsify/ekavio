@@ -287,6 +287,7 @@ d run -d "${inside[@]}" --name "$client" --user "$(id -u):$(id -g)" --env HOME=/
   "$browser_image" sleep infinity
 assert_container "$client" "$network"
 egress "$client" deny
+browser_status=0
 run 450s exec "$client" sh -ec '
   mkdir -p "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"
   for db in "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
@@ -294,11 +295,13 @@ run 450s exec "$client" sh -ec '
     /qa-certutil -A -d "sql:$db" -n rehearsal -t "C,," -i /tmp/maintenance-ca.crt
   done
   exec node /qa-browser.mjs
-' > "$scratch/browser.receipt" || {
-  grep -E '^FAIL browser [a-zA-Z0-9 .,()-]+$' "$scratch/browser.receipt" >&3 || true
-  exit 1
-}
-grep -E '^PASS browser [a-zA-Z0-9 .,()-]+$' "$scratch/browser.receipt" >&3
-grep -Fxq 'PASS browser acceptance' "$scratch/browser.receipt"
+' > "$scratch/browser.receipt" || browser_status=$?
+receipt_args=()
+if (( browser_status == 0 )); then receipt_args+=(--require-acceptance); fi
+receipt_status=0
+run 15s exec -i "$client" node /private-release-contracts.mjs --forward-browser-receipts "${receipt_args[@]}" \
+  < "$scratch/browser.receipt" >&3 || receipt_status=$?
+if (( browser_status != 0 )); then exit "$browser_status"; fi
+if (( receipt_status != 0 )); then exit "$receipt_status"; fi
 egress "$witness" witness
 printf 'PASS production HTTPS browser acceptance\n' >&3
