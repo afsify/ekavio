@@ -68,12 +68,77 @@ export function createRequestBudget() {
 export const matchesApiResponse = (response, origin, path, method = 'POST') =>
   response.url() === origin + path && response.request().method() === method;
 
-export async function waitForApiAction(page, origin, path, action, method = 'POST') {
+async function waitForResponseDuring(page, matches, action) {
   const [response] = await Promise.all([
-    page.waitForResponse((r) => matchesApiResponse(r, origin, path, method)),
+    page.waitForResponse(matches),
     Promise.resolve().then(action),
   ]);
   return response;
+}
+
+export function waitForApiAction(page, origin, path, action, method = 'POST') {
+  return waitForResponseDuring(page, (r) => matchesApiResponse(r, origin, path, method), action);
+}
+
+const intakePage = '/commercial/requests';
+const intakeApi = '/api/billing/operator/access-requests';
+const intakeTitle = 'Commercial Intake';
+const intakeSearchLabel = 'Search reference, business or contact';
+
+export async function openOwnerIntake(page, expect, site) {
+  const link = page.getByRole('complementary', { name: 'Workspace sidebar', exact: true })
+    .getByRole('link', { name: intakeTitle, exact: true });
+  await expect(link).toHaveCount(1);
+  await link.click();
+  await expect(page).toHaveURL((url) => url.origin === site && url.pathname === intakePage);
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { name: intakeTitle, exact: true })).toBeVisible();
+  await expect(main.getByLabel(intakeSearchLabel, { exact: true })).toBeVisible();
+}
+
+function matchesIntakeSearch(response, api, publicReference) {
+  const url = new URL(response.url());
+  const values = url.searchParams.getAll('search');
+  return response.request().method() === 'GET' && url.origin === api && url.pathname === intakeApi &&
+    values.length === 1 && values[0] === publicReference;
+}
+
+export async function searchOwnerIntake(page, expect, api, intake, recordStatus) {
+  const main = page.getByRole('main');
+  const input = main.getByLabel(intakeSearchLabel, { exact: true });
+  const response = await waitForResponseDuring(page, (r) => matchesIntakeSearch(r, api, intake.publicReference),
+    () => input.fill(intake.publicReference));
+  const status = response.status();
+  recordStatus(status);
+  if (status !== 200) throw new Error('Owner intake search did not succeed');
+  const { data } = await response.json();
+  const matches = Array.isArray(data) ? data.filter((item) =>
+    item?.id === intake.receiptId && item.publicReference === intake.publicReference) : [];
+  if (matches.length !== 1) throw new Error('Owner intake search did not return one matching record');
+
+  const row = main.getByRole('button').filter({ has: page.getByText(intake.publicReference, { exact: true }) });
+  await expect(row).toHaveCount(1);
+  await expect(row).toBeVisible();
+  return row;
+}
+
+export async function verifyOwnerIntakeDetail(page, expect, api, intake, row, recordStatus) {
+  const response = await waitForApiAction(page, api, intakeApi + '/' + intake.receiptId, () => row.click(), 'GET');
+  const status = response.status();
+  recordStatus(status);
+  if (status !== 200) throw new Error('Owner intake detail did not load');
+  const { data } = await response.json();
+  if (data?.id !== intake.receiptId || data.publicReference !== intake.publicReference) {
+    throw new Error('Owner intake detail did not match the selected record');
+  }
+
+  const main = page.getByRole('main');
+  const detailReference = main.locator('p.public-reference');
+  await expect(detailReference).toHaveText(intake.publicReference);
+  await expect(detailReference).toBeVisible();
+  const approve = main.getByRole('button', { name: 'Mark approved', exact: true });
+  await expect(approve).toBeVisible();
+  await expect(approve).toBeEnabled();
 }
 
 export async function verifyOwnerHandoff(page, expect, origin, handoffUrl, businessName, recordStatus) {
@@ -88,7 +153,8 @@ export async function verifyOwnerHandoff(page, expect, origin, handoffUrl, busin
 }
 
 const ownerCheckpoints = new Set([
-  'owner-pricing', 'owner-intake', 'owner-intake-navigation', 'owner-approval',
+  'owner-pricing', 'owner-intake', 'owner-intake-open', 'owner-intake-search', 'owner-intake-detail',
+  'owner-approval',
   'owner-agreement', 'owner-settlement', 'owner-invitation', 'owner-handoff-inspection',
   'owner-reject-handoff-completion', 'owner-mailbox-request', 'owner-mailbox-delivery',
   'owner-mailbox-link', 'owner-proof-inspection', 'owner-account-completion',
