@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
   createOwnerCheckpoints, createRequestBudget, matchesApiResponse, matchesMailboxMessage,
-  parseMailboxAction, verifyOwnerHandoff, waitForApiAction,
+  openOwnerIntake, parseMailboxAction, searchOwnerIntake, verifyOwnerHandoff, verifyOwnerIntakeDetail, waitForApiAction,
 } from './private-release-contracts.mjs';
 
 const origin = 'https://app.ekavio.test:8443';
@@ -216,4 +217,251 @@ test('the success receipt is released only for a clean browser result', () => {
     status: 1, receipts: [budget, 'FAIL browser owner-agreement status=400'],
   });
   assert.deepEqual(forward(budget, '--require-acceptance'), { status: 1, receipts: [budget] });
+});
+
+const fixtureApi = 'https://api.ekavio.test:8443';
+const wrongFixtureApi = 'https://wrong-api.example.invalid';
+const fixtureList = '/api/billing/operator/access-requests';
+const fixtureIntake = {
+  receiptId: '55555555-5555-4555-8555-555555555555',
+  publicReference: 'EV-REQ-' + 'A'.repeat(32),
+};
+const exactRecord = { id: fixtureIntake.receiptId, publicReference: fixtureIntake.publicReference };
+const otherRecord = { id: '66666666-6666-4666-8666-666666666666', publicReference: 'EV-REQ-' + 'B'.repeat(32) };
+
+function accessRequestMarkup(references) {
+  return `<main>
+    <h1>Commercial Intake</h1>
+    <label>Search reference, business or contact<input id="search"></label>
+    <section aria-label="Access requests">
+      ` + references.map((ref, index) =>
+        `<button type="button" data-index="` + index + `"><h3>Same synthetic business</h3><p>` + ref + `</p></button>`,
+      ).join('') + `
+    </section>
+    <div id="detail"></div>
+    </main>`;
+}
+
+function fixtureBrowserActions(config) {
+  const { api, wrongApi, list, record, other, renderDetail, enabled, decoys } = config;
+  document.querySelector('#search').addEventListener('input', async (event) => {
+    const ref = encodeURIComponent(event.target.value);
+    if (decoys) {
+      await fetch(wrongApi + list + '?search=' + ref);
+      await fetch(api + list + '/unrelated?search=' + ref);
+      await fetch(api + list + '?search=' + ref, { method: 'POST' });
+      await fetch(api + list + '?search=' + ref.slice(0, -1));
+      await fetch(api + list + '?search=' + ref + '&%73earch=' + ref);
+    }
+    // Encode the first character explicitly so the match must use the decoded parameter.
+    await fetch(api + list + '?page=1&search=%45' + ref.slice(1));
+  }, { once: true });
+  for (const row of document.querySelectorAll('button[data-index]')) {
+    row.addEventListener('click', async () => {
+      document.body.dataset.selectedIndex = row.dataset.index;
+      if (decoys) {
+        await fetch(api + list + '/' + other.id);
+        await fetch(api + list + '/' + record.id, { method: 'POST' });
+      }
+      const response = await fetch(api + list + '/' + record.id);
+      if (response.ok && renderDetail) {
+        const reference = document.createElement('p');
+        reference.className = 'public-reference';
+        reference.textContent = (await response.json()).data.publicReference;
+        const approve = document.createElement('button');
+        approve.textContent = 'Mark approved';
+        approve.disabled = !enabled;
+        document.querySelector('#detail').append(reference, approve);
+      }
+    });
+  }
+}
+
+async function navigationFixture(t, browser, options = {}) {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const detailRequested = Promise.withResolvers();
+  const releaseDetail = Promise.withResolvers();
+  t.after(async () => {
+    releaseDetail.resolve();
+    await context.close();
+  });
+  const hit = [];
+  const {
+    destination = origin + '/commercial/requests',
+    records = [otherRecord, exactRecord],
+    references = [otherRecord.publicReference, exactRecord.publicReference],
+    detail = exactRecord, detailStatus = 200, holdDetail = false,
+    renderDetail = true, enabled = true, decoys = false,
+  } = options;
+  const dashboard = `<aside aria-label="Workspace sidebar"><nav><details open>
+    <summary>Platform operations</summary><a aria-label="Commercial Intake" href="` + destination + `">Commercial Intake</a>
+    </details></nav></aside><main><section aria-label="Operator workspace">
+    <a href="/commercial/requests">Commercial Intake</a></section></main>`;
+  const config = { api: fixtureApi, wrongApi: wrongFixtureApi, list: fixtureList,
+    record: exactRecord, other: otherRecord, renderDetail, enabled, decoys };
+  const intake = accessRequestMarkup(references) + '<script>(' + fixtureBrowserActions.toString() + ')(' +
+    JSON.stringify(config) + ');</script>';
+
+  // No application or authority is mocked here. All traffic stays inside this browser fixture.
+  await context.route('**/*', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.resourceType() === 'document') {
+      if (url.href === origin + '/dashboard' || url.href === destination) {
+        return route.fulfill({ contentType: 'text/html', body: url.pathname === '/dashboard' ? dashboard : intake });
+      }
+      return route.abort();
+    }
+    if (url.origin !== fixtureApi && url.origin !== wrongFixtureApi) return route.abort();
+    const headers = { 'access-control-allow-origin': origin };
+    if (url.origin === fixtureApi && url.pathname === fixtureList + '/' + exactRecord.id && request.method() === 'GET') {
+      detailRequested.resolve();
+      if (holdDetail) await releaseDetail.promise;
+      hit.push('target-detail');
+      return route.fulfill({ status: detailStatus, headers, json: { data: detail } });
+    }
+    if (url.origin === fixtureApi && url.pathname === fixtureList && request.method() === 'GET' &&
+        url.searchParams.getAll('search').length === 1 && url.searchParams.get('search') === exactRecord.publicReference) {
+      hit.push('target-search');
+      return route.fulfill({ headers, json: { data: records } });
+    }
+    // Return a plausible result even for decoys so a too-broad response filter would pass.
+    hit.push('decoy');
+    return route.fulfill({ headers, json: { data: [exactRecord] } });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(3500);
+  await page.goto(origin + '/dashboard');
+  return { page, hit, detailRequested: detailRequested.promise, releaseDetail: releaseDetail.resolve };
+}
+
+test('owner intake navigation in a disposable Playwright browser', { timeout: 60000 }, async (t) => {
+  const require = createRequire(new URL('../frontend/package.json', import.meta.url));
+  const { chromium, expect } = require('@playwright/test');
+  const browser = await chromium.launch({ headless: true, timeout: 10000 });
+  t.after(() => browser.close());
+  const check = expect.configure({ timeout: 1200 });
+  const noStatus = () => {};
+  const search = (page, record = noStatus) => searchOwnerIntake(page, check, fixtureApi, fixtureIntake, record);
+  const verifyDetail = (page, row, record = noStatus) =>
+    verifyOwnerIntakeDetail(page, check, fixtureApi, fixtureIntake, row, record);
+
+  await t.test('page-wide navigation is ambiguous at the rehearsal viewport and the scoped link opens the intake', async (t) => {
+    const { page } = await navigationFixture(t, browser);
+    assert.deepEqual(page.viewportSize(), { width: 1280, height: 720 });
+    const old = page.getByRole('link', { name: 'Commercial Intake', exact: true });
+    assert.equal(await old.count(), 2);
+    await assert.rejects(() => old.click(), /strict mode violation/);
+    await openOwnerIntake(page, check, origin);
+    assert.equal(page.url(), origin + '/commercial/requests');
+  });
+
+  await t.test('a wrong origin or pathname rejects navigation even when the destination renders the intake UI', async (t) => {
+    for (const destination of [wrongFixtureApi + '/commercial/requests', origin + '/commercial/requests/other']) {
+      const { page, hit } = await navigationFixture(t, browser, { destination });
+      await assert.rejects(openOwnerIntake(page, check, origin), /toHaveURL/);
+      assert.equal(page.url(), destination);
+      assert.deepEqual(hit, []);
+    }
+  });
+
+  await t.test('the exact decoded list query ignores unrelated responses and selects the exact reference among same-name rows', async (t) => {
+    const { page, hit } = await navigationFixture(t, browser, { decoys: true });
+    const statuses = [];
+    await openOwnerIntake(page, check, origin);
+    const row = await search(page, (status) => statuses.push(status));
+    assert.equal(await row.getAttribute('data-index'), '1');
+    assert.deepEqual(hit, ['decoy', 'decoy', 'decoy', 'decoy', 'decoy', 'target-search']);
+    assert.deepEqual(statuses, [200]);
+    await verifyDetail(page, row, (status) => statuses.push(status));
+    assert.equal(await page.locator('body').getAttribute('data-selected-index'), '1');
+    assert.deepEqual(statuses, [200, 200]);
+    assert.deepEqual(hit.slice(-3), ['decoy', 'decoy', 'target-detail']);
+  });
+
+  await t.test('truncated, near-match and duplicate visible references cannot select a row', async (t) => {
+    for (const references of [
+      [exactRecord.publicReference.slice(0, -1), exactRecord.publicReference + 'X'],
+      [exactRecord.publicReference, exactRecord.publicReference],
+    ]) {
+      const { page } = await navigationFixture(t, browser, { references });
+      await openOwnerIntake(page, check, origin);
+      await assert.rejects(search(page), /toHaveCount/);
+      assert.equal(await page.locator('body').getAttribute('data-selected-index'), null);
+    }
+  });
+
+  await t.test('mismatched or duplicate list records reject selection despite the exact row being visible', async (t) => {
+    for (const records of [
+      [{ ...exactRecord, id: otherRecord.id }],
+      [{ ...exactRecord, publicReference: otherRecord.publicReference }],
+      [exactRecord, exactRecord],
+    ]) {
+      const { page } = await navigationFixture(t, browser, { records });
+      await openOwnerIntake(page, check, origin);
+      await assert.rejects(search(page), /did not return one matching record/);
+      assert.equal(await page.locator('body').getAttribute('data-selected-index'), null);
+    }
+  });
+
+  await t.test('detail readiness stays pending until the exact response arrives and approval is enabled', async (t) => {
+    const { page, detailRequested, releaseDetail } = await navigationFixture(t, browser, { holdDetail: true, enabled: false });
+    const statuses = [];
+    let ready = false;
+    await openOwnerIntake(page, check, origin);
+    const row = await search(page);
+    const pending = verifyDetail(page, row, (status) => statuses.push(status)).then(() => { ready = true; });
+    try {
+      await detailRequested;
+      assert.deepEqual(statuses, []);
+      assert.equal(ready, false);
+      releaseDetail();
+      const approve = page.getByRole('button', { name: 'Mark approved', exact: true });
+      await check(approve).toBeDisabled();
+      assert.deepEqual(statuses, [200]);
+      assert.equal(ready, false);
+      await approve.evaluate((button) => { button.disabled = false; });
+      await pending;
+      assert.equal(ready, true);
+    } finally {
+      releaseDetail();
+      await pending.catch(() => {});
+    }
+  });
+
+  await t.test('unsuccessful or wrong detail data, missing panel content and disabled approval reject readiness', async (t) => {
+    for (const [options, error] of [
+      [{ detailStatus: 503 }, /detail did not load/],
+      [{ detail: { ...exactRecord, id: otherRecord.id } }, /did not match/],
+      [{ detail: { ...exactRecord, publicReference: otherRecord.publicReference } }, /did not match/],
+      [{ renderDetail: false }, /toHaveText/],
+      [{ enabled: false }, /toBeEnabled/],
+    ]) {
+      const { page } = await navigationFixture(t, browser, options);
+      await openOwnerIntake(page, check, origin);
+      const row = await search(page);
+      await assert.rejects(verifyDetail(page, row), error);
+    }
+  });
+});
+
+test('owner intake receipts accept the three new checkpoint IDs and reject the obsolete ID', async () => {
+  const receipts = [];
+  const check = createOwnerCheckpoints((line) => receipts.push(line));
+  await check('owner-intake-open', () => {});
+  await check('owner-intake-search', (recordStatus) => recordStatus(200));
+  await assert.rejects(check('owner-intake-detail', (recordStatus) => {
+    recordStatus(503);
+    throw new Error('Sensitive fixture exception');
+  }));
+  await assert.rejects(check('owner-intake-navigation', () => assert.fail('obsolete checkpoint executed')),
+    /Unknown owner checkpoint/);
+  assert.deepEqual(forward(receipts.join('\n')), {
+    status: 0,
+    receipts: ['PASS browser owner-intake-open', 'PASS browser owner-intake-search status=200',
+      'FAIL browser owner-intake-detail status=503'],
+  });
+  assert.deepEqual(forward(receipts.concat('PASS browser owner-intake-navigation').join('\n')), {
+    status: 1, receipts,
+  });
 });

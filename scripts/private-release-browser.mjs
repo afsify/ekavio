@@ -8,7 +8,7 @@ import { connect } from 'node:net';
 import { extname, resolve, sep } from 'node:path';
 import {
   createOwnerCheckpoints, createRequestBudget, matchesApiResponse, matchesMailboxMessage,
-  parseMailboxAction, verifyOwnerHandoff, waitForApiAction,
+  openOwnerIntake, parseMailboxAction, searchOwnerIntake, verifyOwnerHandoff, verifyOwnerIntakeDetail, waitForApiAction,
 } from './private-release-contracts.mjs';
 
 const require = createRequire('/work/package.json');
@@ -183,11 +183,11 @@ async function ownerEnrollment(page, browser, http, operator) {
     return data;
   });
 
-  await checkpoint('owner-intake-navigation', async () => {
-    await page.getByRole('link', { name: 'Commercial Intake', exact: true }).click();
-    await page.getByLabel('Search reference, business or contact').fill(intake.publicReference);
-    await page.getByRole('button', { name: new RegExp(name) }).click();
-  });
+  await checkpoint('owner-intake-open', () => openOwnerIntake(page, expect, site));
+  const intakeRow = await checkpoint('owner-intake-search', (recordStatus) =>
+    searchOwnerIntake(page, expect, api, intake, recordStatus));
+  await checkpoint('owner-intake-detail', (recordStatus) =>
+    verifyOwnerIntakeDetail(page, expect, api, intake, intakeRow, recordStatus));
   const requestPath = '/api/billing/operator/access-requests/' + intake.receiptId;
   await checkpoint('owner-approval', async (recordStatus) => {
     const approval = await waitForApiAction(page, api, requestPath, () => reviewed(page, 'Mark approved'), 'PATCH');
