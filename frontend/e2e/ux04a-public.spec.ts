@@ -75,6 +75,6 @@ test('UX04A pricing loading, retry and honest empty state', async ({ page }) => 
   try { await expect(page.getByText('Loading current offers…')).toBeVisible(); } finally { release(); }
   await expect(page.getByRole('alert')).toContainText('Pricing is unavailable');
   await page.getByRole('button', { name: 'Retry pricing' }).click();
-  await expect(page.getByText('No packages are currently published.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Continue to business details' })).toBeDisabled();
+  await expect(page.getByRole('status').filter({ hasText: 'Staging access requests are currently paused.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue to business details' })).toHaveCount(0);
 });

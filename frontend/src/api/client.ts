@@ -4,6 +4,7 @@ import { useAppStore, type SessionPayload } from "../store/useAppStore";
 import { LOGOUT_BLOCKED_MESSAGE, sessionRevision, sessionSignal, sessionErrorStatus, SESSION_REQUEST_TIMEOUT_MS } from '../store/sessionLifecycle';
 import { markStartup } from '../utils/startupDiagnostics';
 import type { MutationRecoveryError } from './errors';
+import { createApiCooldown } from './rateLimit';
 export { isMutationRecoveryError } from './errors';
 
 const sessionClient = axios.create({
@@ -24,6 +25,9 @@ export const publicClient = axios.create({
   headers: { "Content-Type": "application/json" },
   withCredentials: false,
 });
+
+const applyCooldown = createApiCooldown(frontendConfig.apiUrl);
+for (const transport of [client, sessionClient, publicClient]) applyCooldown(transport);
 
 for (const transport of [sessionClient, publicClient]) {
   transport.interceptors.request.use((config) => {
@@ -131,7 +135,7 @@ client.interceptors.response.use(
     return response;
   },
   async (error) => {
-    const originalRequest = error.config as RetryableRequestConfig | undefined;
+    const originalRequest = error?.config as RetryableRequestConfig | undefined;
     const requestUrl = String(originalRequest?.url ?? "");
     if (originalRequest?._sessionRevision !== undefined && originalRequest._sessionRevision !== sessionRevision()) {
       return Promise.reject(new axios.CanceledError('Workspace session changed'));

@@ -5,7 +5,9 @@ import './index.css'
 import App from './App.tsx'
 import { useAppStore } from './store/useAppStore.ts'
 
-const queryClient = new QueryClient()
+import { shouldRetryQuery } from './api/rateLimit'
+
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: shouldRetryQuery } } })
 useAppStore.subscribe((session, previous) => {
   const logoutStarted = session.logoutStatus === 'pending' && previous.logoutStatus === 'idle'
   const refreshRejected = previous.isAuthenticated && !session.isAuthenticated && session.reauthenticationRequired

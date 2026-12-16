@@ -87,7 +87,7 @@ export default function AccountActionPage({ action }: { action: Action }) {
       {isReset && <p className="muted">Use your new password when you sign in.</p>}
       {isInvitation && !submit.data.joinedExistingAccount && <p className="muted">Sign in using your verified email and new password.</p>}
     </> : <>
-      {isForgot ? <p className="muted">Password reset messages can only go to the verified email on your account. Entering an address here does not verify it.</p> : <>
+      {isForgot ? <p className="muted">Password reset messages can only go to the verified email on your account. Entering an address here does not verify it. If email delivery is unavailable in your workspace, contact your workspace administrator.</p> : <>
         {!token && <p role="alert">{isInvitation ? 'This invitation link is missing. ' + invitationHelp : isReset ? 'This password reset link is missing. Request a new reset link below.' : 'This link is missing. Request a new link.'}</p>}
         {inspection.isPending && token && <p role="status">{isInvitation ? 'Checking your invitation…' : isReset ? 'Checking your password reset link…' : 'Checking your secure link…'}</p>}
         {inspection.isError && <p role="alert">

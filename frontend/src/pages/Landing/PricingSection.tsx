@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
@@ -84,6 +85,19 @@ export function PricingSection() {
   const reset = () => { setReceipt(null); setPlan(null); setAddOns([]); setCycle('monthly'); setFeedback(''); setCopied(false); setBusinessCategory('Clinic'); request.reset(); go(1); };
   const field = (name: 'businessName' | 'contactName' | 'note', label: string, required = false) => <div className={name === 'note' ? 'field full-width' : 'field'}><label htmlFor={`request-${name}`}>{label}</label>{name === 'note' ? <textarea id={`request-${name}`} rows={3} maxLength={500} {...form.register(name)} aria-invalid={Boolean(form.formState.errors[name])} aria-describedby={form.formState.errors[name] ? `error-${name}` : undefined} /> : <input id={`request-${name}`} required={required} maxLength={name === 'businessName' ? 160 : 120} {...form.register(name)} aria-invalid={Boolean(form.formState.errors[name])} aria-describedby={form.formState.errors[name] ? `error-${name}` : undefined} />} {form.formState.errors[name] && <p id={`error-${name}`} className="error-text" role="alert">{form.formState.errors[name]?.message}</p>}</div>;
   const summary = <div className="public-quote">{quote.data?.items.map((item) => <div key={`${item.offerType}:${item.key}`}><span>{item.name}</span><strong>{formatInrMinor(item.priceMinor)}</strong></div>)}<div><span>{quote.data?.contactRequired ? 'Discussion required' : 'Estimated total'} · {billingCycle}</span><strong>{quote.data ? formatInrMinor(quote.data.subtotalMinor) : 'Select your setup'}</strong></div><p className="public-small muted">An estimate, not an invoice or purchase. Final terms are confirmed manually.</p></div>;
+  if (catalogue.isSuccess && !receipt && catalogue.data.plans.length === 0 && catalogue.data.addOns.length === 0) {
+    return <section className="public-section public-container" id="pricing" aria-labelledby="access-status-heading">
+      <h2 id="access-status-heading">Request access</h2>
+      <div className="panel public-request">
+        <p role="status">Staging access requests are currently paused. There are no offers to select.</p>
+        <p className="muted">You can still explore the product overview or sign in to an existing workspace.</p>
+        <div className="public-actions">
+          <a className="quiet-button" href="#product">Explore the product</a>
+          <Link className="quiet-button" to="/login">Sign in</Link>
+        </div>
+      </div>
+    </section>;
+  }
   return <section className="public-section public-container" id="pricing"><p className="public-eyebrow">Your setup, your starting point</p><h2>Plans & modules. No surprise checkout.</h2><p className="public-lead">Choose a package or individual modules. Send one request and we’ll confirm the requirements, terms and next steps.</p>
     {receipt && feedback && <p className="muted" role="status">{feedback}</p>}
     {receipt ? <div className="panel public-wizard public-receipt" role="status"><h3>Request received</h3><p className="public-reference">{receipt.publicReference ?? 'Your request has been recorded'}</p>{receipt.publicReference && <button className="quiet-button" type="button" onClick={() => { void navigator.clipboard.writeText(receipt.publicReference!).then(() => setCopied(true)).catch(() => setFeedback('Copy unavailable. Select and copy the reference above.')); }}>{copied ? 'Reference copied' : 'Copy reference'}</button>}<p>{receiptNames.join(' + ')} · {receipt.billingCycle}</p><p>{receipt.contactRequired ? 'Contact for pricing — final terms need a discussion.' : `Estimated total: ${formatInrMinor(receipt.subtotalMinor)}`}</p><p className="muted">{receipt.message}</p><p className="muted">Review → agreement → manual payment → one-time onboarding invitation. Your workspace is not activated by this request.</p><div className="public-actions"><a className="quiet-button" href="#product">Back to home</a><button className="action-link" type="button" onClick={reset}>Send another request</button></div></div> : <>

@@ -130,3 +130,32 @@ test('Services loading and catalogue failure remain recoverable', async ({ page 
   await page.getByRole('button', { name: 'Retry services' }).click();
   await expect(page.getByRole('heading', { name: 'No services yet' })).toBeVisible();
 });
+
+test('Services coalesces a typing burst and refreshes the two catalogue views after one save', async ({ page }) => {
+  const fixture = await workspace(page);
+  fixture.services.push({ id: 'qa-budget-service', name: 'QA Consultation', description: null, durationMinutes: 30, active: true });
+  const reads: string[] = [];
+  let writes = 0;
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.origin !== 'http://127.0.0.1:5009' || url.pathname !== '/api/services') return;
+    if (request.method() === 'GET') reads.push(url.searchParams.get('scope') ?? '');
+    if (request.method() === 'POST') writes++;
+  });
+  await page.goto('/services');
+  await expect(page.getByText('Available in selected branch')).toBeVisible();
+  expect(reads).toEqual(expect.arrayContaining(['organization', 'branch']));
+  const initial = reads.length;
+  await page.getByRole('searchbox', { name: 'Search services' }).pressSequentially('Consultation', { delay: 10 });
+  await expect.poll(() => reads.slice(initial)).toEqual(['organization']);
+  await expect(page.getByRole('heading', { name: 'QA Consultation' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Create service', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Service name', exact: true }).fill('QA budget fixture');
+  await page.getByRole('button', { name: 'Review service' }).click();
+  const beforeSave = reads.length;
+  await page.getByRole('button', { name: 'Save service' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(writes).toBe(1);
+  expect(reads.slice(beforeSave).sort()).toEqual(['branch', 'organization']);
+});

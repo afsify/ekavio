@@ -20,7 +20,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const [contextRevision, setContextRevision] = useState(0);
   const onSwitching = useCallback((value: boolean) => { setSwitching(value); if (!value) setContextRevision(revision => revision + 1); }, []);
   const { user, entitlements, activeTenantId, activeBranchId, isPlatformOperator } = useAppStore();
-  const authority=useQuery({queryKey:['live-authority',user?.id,activeTenantId,activeBranchId,contextRevision],enabled:!switching,retry:false,refetchOnWindowFocus:'always',refetchInterval:30_000,queryFn:async()=>(await client.get<{data:{permissions:string[];role:string}}>('/organization/context')).data.data});
+  const authority=useQuery({queryKey:['live-authority',user?.id,activeTenantId,activeBranchId,contextRevision],enabled:!switching,retry:false,staleTime:30_000,refetchInterval:30_000,refetchIntervalInBackground:false,queryFn:async({signal})=>(await client.get<{data:{permissions:string[];role:string}}>('/organization/context',{signal})).data.data});
   useEffect(()=>{
     if(!authority.data || switching) return;
     useAppStore.setState(state=>({user:state.user?{...state.user,permissions:authority.data.permissions,role:authority.data.role}:null}));

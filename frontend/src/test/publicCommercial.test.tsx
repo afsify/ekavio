@@ -36,6 +36,20 @@ it('public navigation, preference and focus-managed mobile drawer', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 });
 it('sensitive routes noindex, token-free canonical and meaningful title', () => { expect(metadataForPath('/onboarding').robots).toBe('noindex,nofollow'); expect(metadataForPath('/privacy').canonical).toBe('https://ekavio.afsify.com/privacy'); const robots = document.createElement('meta'); robots.name = 'robots'; document.head.append(robots); wrap(<PageMetadata />); expect(document.title).toContain('EkaVio'); expect(robots.content).toBe('index,follow'); robots.remove(); });
+it('explains a successfully loaded empty staging catalogue without offering an invalid form', async () => {
+  const get = vi.spyOn(publicClient, 'get').mockResolvedValue({ data: { data: { plans: [], addOns: [] } } });
+  const post = vi.spyOn(publicClient, 'post');
+  try {
+    wrap(<PricingSection />);
+    expect((await screen.findByText(/Staging access requests are currently paused/)).getAttribute('role')).toBe('status');
+    expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('/login');
+    expect(screen.queryByRole('button', { name: 'Continue to business details' })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    get.mockRestore();
+    post.mockRestore();
+  }
+});
 it('wizard keeps plan with contact add-on, reviews normalized phone and human-only receipt', async () => {
   vi.spyOn(publicClient, 'get').mockResolvedValue({ data: { data: { plans: [offer], addOns: [inventory, queue] } } });
   let body: Record<string, unknown> | undefined;

@@ -47,6 +47,11 @@ beforeEach(() => {
 });
 
 describe('forgot password', () => {
+  it('explains unavailable delivery before asking for an identifier without looking up an account', () => {
+    renderRecovery('forgot');
+    expect(screen.getByText(/If email delivery is unavailable in your workspace, contact your workspace administrator/)).toBeTruthy();
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
   it.each([phone, verifiedIdentifier])('accepts a phone or email identifier and renders the same server confirmation', async identifier => {
     mocks.post.mockResolvedValue(response(generic));
     renderRecovery('forgot');
