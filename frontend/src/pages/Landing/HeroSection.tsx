@@ -1,42 +1,29 @@
-const reassurances = ['No instant purchase', 'No automatic charges', 'Staging access only'];
+import { ArrowDownRight, CalendarDays, Layers, Network } from 'lucide-react';
 
 export function HeroSection() {
   return (
     <section className="public-container public-hero" id="product" aria-labelledby="public-hero-title">
       <div className="public-hero-copy">
-        <p className="public-eyebrow">Business operations for small teams</p>
-        <h1 id="public-hero-title">Run your daily business.<br /><span>From one workspace.</span></h1>
-        <p className="public-lead">
-          Customers, visits, staff and stock — brought together, so your team can focus on the next thing that matters.
-          Choose the modules you need. A person confirms your access and terms.
-        </p>
+        <p className="public-eyebrow">Operations workspace for small businesses</p>
+        <h1 id="public-hero-title">Keep the workday in view.</h1>
+        <p className="public-lead">Manage customer visits, staff and stock in EkaVio. Each branch has its own working context, with access based on what each team member needs.</p>
         <div className="public-actions">
-          <a className="action-link" href="#pricing">Request Access <span aria-hidden="true">↗</span></a>
+          <a className="action-link" href="#pricing">Request Access <ArrowDownRight size={16} aria-hidden="true" /></a>
           <a className="quiet-button" href="#modules">See what is included</a>
         </div>
-        <ul className="public-reassurance" aria-label="How access works">
-          {reassurances.map((item) => <li key={item}><span aria-hidden="true">✓</span>{item}</li>)}
-        </ul>
+        <p className="public-intake-note">Staging access is reviewed by an operator.</p>
       </div>
-      <figure className="workspace-preview panel" aria-label="Illustrative EkaVio workspace">
-        <div className="preview-top"><strong>Your workspace</strong><span className="public-badge">Synthetic example</span></div>
-        <div className="preview-columns">
-          <div className="preview-nav" aria-hidden="true">
-            <span className="is-active">Overview</span><span>Customers</span><span>Queue</span><span>Attendance</span><span>Inventory</span>
-          </div>
-          <div className="preview-main">
-            <p className="muted">Main branch · Overview</p>
-            <h2>Everything in its place.</h2>
-            <div className="preview-stats">
-              <div><span>In the queue</span><strong>08</strong><small>Visits to serve</small></div>
-              <div><span>Staff present</span><strong>12</strong><small>Checked in today</small></div>
-            </div>
-            <p className="preview-section-label">A clear next step</p>
-            <div className="preview-task"><span className="preview-dot" aria-hidden="true" /><span>Customer visit<small>Queue · Main branch</small></span><span className="preview-status">Waiting</span></div>
-            <div className="preview-task"><span className="preview-dot" aria-hidden="true" /><span>Stock review<small>Inventory · Main branch</small></span><span className="preview-status">Today</span></div>
-            <figcaption className="public-small muted">Illustration only. Not live customer data.</figcaption>
-          </div>
+      <figure className="public-workday" aria-labelledby="public-preview-title">
+        <div className="workday-heading">
+          <Layers size={20} aria-hidden="true" />
+          <div><h2 id="public-preview-title">From booking to service</h2><p>Example branch workflow</p></div>
         </div>
+        <ol className="workday-list">
+          <li><CalendarDays aria-hidden="true" /><div><strong>Prepare the appointment</strong><p>Choose a customer, service and branch.</p></div></li>
+          <li><Network aria-hidden="true" /><div><strong>Manage the queue</strong><p>Issue a token and track the visit’s status.</p></div></li>
+          <li><Layers aria-hidden="true" /><div><strong>Review the branch workload</strong><p>See appointments and queue activity in the workspace.</p></div></li>
+        </ol>
+        <figcaption className="muted public-small">Illustration only. Not live customer data.</figcaption>
       </figure>
     </section>
   );

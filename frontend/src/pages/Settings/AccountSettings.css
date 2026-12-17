@@ -1,0 +1,14 @@
+
+.account-settings .settings-tabs { display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
+.account-settings .settings-tabs button { min-height: 44px; }
+.account-settings .settings-tabs button[aria-current=page] { color: var(--workspace-accent); background: var(--wash); box-shadow: inset 0 -2px var(--workspace-accent); font-weight: 650; }
+.account-settings .account-settings-panel { width: min(100%, 700px); border-radius: var(--sheet-radius); box-shadow: none; overflow-wrap: anywhere; }
+.account-settings-panel > h2 { font-weight: 650; font-size: 1.18rem; }
+.account-settings-panel > form > .action-link, .account-settings-panel > .action-link { justify-self: start; }
+.account-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 180px),1fr)); gap: 10px; padding-block: 10px; border-block: 1px solid var(--border); }
+.account-facts dt { color: var(--text-muted); font-size: .85rem; }
+.account-facts dd { margin: 3px 0 0; }
+.account-accents { border-top: 1px solid var(--border); padding-top: 8px; }
+.account-accents legend { padding-right: 8px; font-weight: 600; }
+.account-accents button[aria-pressed=true] { background: var(--wash); border-color: var(--workspace-accent); color: var(--workspace-accent); }
+@media (max-width: 480px) { .account-settings-panel > form > .action-link, .account-settings-panel > .action-link { width: 100%; } }

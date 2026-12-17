@@ -1,3 +1,4 @@
+import './Onboarding.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -10,7 +11,7 @@ import type { OnboardingInspection } from '../../commercial/manualCommercial';
 type EnrollmentLink = { kind: 'handoff' | 'mailbox'; secret: string };
 const validSecret = /^[A-Za-z0-9_-]{43,128}$/;
 const unusable = 'This onboarding invitation cannot be used. Ask the EkaVio operator for help.';
-const deliveryNotice = 'If this invitation is eligible, a setup link will be sent to the approved email. Check your inbox and spam folder. Wait at least one minute before trying again.';
+const deliveryNotice = 'If this invitation is eligible and email delivery is enabled, check the approved mailbox and spam folder for the setup link. Wait at least one minute before trying again.';
 
 function Enrollment({ link }: { link: EnrollmentLink }) {
   const navigate = useNavigate();
@@ -75,7 +76,7 @@ function Enrollment({ link }: { link: EnrollmentLink }) {
 
   return (
     <div className="mt-6 space-y-6">
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+      <div className="workspace-setup-summary">
         <h2 className="font-semibold break-words">{inspection.businessName}</h2>
         <p className="mt-2 text-sm break-words">Owner: {inspection.adminDisplayName}</p>
         <p className="mt-1 text-sm">Plan: {inspection.subscription.planName ?? 'Module package'} · {inspection.subscription.billingCycle}</p>
@@ -93,7 +94,7 @@ function Enrollment({ link }: { link: EnrollmentLink }) {
             onChange={event => setConfirmPassword(event.target.value)}
             error={confirmPassword && password !== confirmPassword ? 'Passwords do not match' : undefined} />
           <Input label="Main branch timezone" value={timezone} maxLength={100} required onChange={event => setTimezone(event.target.value)} />
-        </> : <p>Request a separate setup link at the email address approved for this workspace. Use that link to choose your password.</p>}
+        </> : <p>Request a setup link for the approved owner mailbox. You’ll need the link to choose a password. If staging email delivery is disabled, contact the EkaVio operator.</p>}
         <Button type="submit" className="w-full" disabled={mailbox && (passwordInvalid || !timezone.trim())} isLoading={busy}>
           {mailbox ? 'Create my workspace' : requested ? 'Request another setup link' : 'Send setup link'}
         </Button>
@@ -127,11 +128,11 @@ export default function OnboardingPage() {
   }, []);
 
   return (
-    <section className="flex min-h-[calc(100vh-4rem)] items-center justify-center px-4 py-12">
-      <div className="w-full max-w-xl rounded-3xl border border-[var(--border)] bg-[var(--surface-elevated)] p-5 text-[var(--text)] shadow-xl sm:p-8">
+    <section className="public-container onboarding-layout" aria-labelledby="owner-setup-heading">
+      <div className="public-onboarding-card">
         <div className="flex items-center gap-3">
           <BrandMark />
-          <h1 className="text-2xl font-bold">Complete EkaVio onboarding</h1>
+          <h1 id="owner-setup-heading">Complete EkaVio onboarding</h1>
         </div>
         {current.link ? <Enrollment key={current.version} link={current.link} /> :
           <p role="alert" className="mt-6">The onboarding link is missing or invalid. Ask the EkaVio operator for help.</p>}

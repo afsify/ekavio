@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom';
 import { BrandLockup } from '../brand/Brand';
 import { ThemeMenu } from '../ui/ThemeControl';
+import '../../pages/Landing/Landing.css';
 const destinations = [['Product', 'product'], ['Modules', 'modules'], ['Pricing', 'pricing'], ['FAQ', 'faq']];
 export function PublicLayout({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -35,13 +36,13 @@ export function PublicLayout({ children }: { children: ReactNode }) {
     for (const [, id] of destinations) { const section = document.getElementById(id); if (section) observer.observe(section); }
     return () => observer.disconnect();
   }, []);
-  const links = <>{destinations.map(([label, id]) => <a key={id} href={`/#${id}`} aria-current={current === id ? 'location' : undefined} onClick={close}>{label}</a>)}<Link to="/login" onClick={close}>Login</Link><a className="action-link" href="/#pricing" onClick={close}>Request Access</a></>;
+  const links = <>{destinations.map(([label, id]) => <a key={id} href={`/#${id}`} aria-current={current === id ? 'location' : undefined} onClick={close}>{label}</a>)}<a className="action-link" href="/#pricing" onClick={close}>Request Access</a></>;
   return <div className="public-site"><a className="skip-link" href="#public-main">Skip to content</a>
     <header className="public-header"><div className="public-container public-header-inner">
       <Link to="/" aria-label="EkaVio home"><BrandLockup /></Link><nav className="public-desktop-nav" aria-label="Public navigation">{links}</nav>
-      <div className="public-appearance"><ThemeMenu /></div>
-      <button className="quiet-button public-menu-toggle" aria-label="Open public navigation" aria-expanded={open} onClick={() => setOpen(true)}>Menu</button>
+      <div className="public-header-actions"><Link to="/login" className="public-signin">Sign in</Link><div className="public-appearance"><ThemeMenu /></div>
+      <button className="quiet-button public-menu-toggle" aria-label="Open public navigation" aria-expanded={open} aria-controls="public-mobile-navigation" onClick={() => setOpen(true)}>Menu</button></div>
     </div></header>
-    {open && <div className="public-menu-backdrop"><nav ref={menu} className="public-mobile-nav panel" role="dialog" aria-modal="true" aria-label="Public navigation"><button className="quiet-button" onClick={close}>Close navigation</button>{links}</nav></div>}
+    {open && <div className="public-menu-backdrop"><nav id="public-mobile-navigation" ref={menu} className="public-mobile-nav panel" role="dialog" aria-modal="true" aria-label="Public navigation"><button className="quiet-button" onClick={close}>Close navigation</button>{links}<Link to="/login" onClick={close}>Sign in</Link></nav></div>}
     <main id="public-main" tabIndex={-1}>{children}</main></div>;
 }

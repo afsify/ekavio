@@ -12,14 +12,13 @@ import toast from 'react-hot-toast';
 import {
   UserRound,
   Lock,
-  ShieldCheck,
   ArrowRight,
 } from 'lucide-react';
 import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { useLogin } from '../hooks/useAuth';
 import { getErrorMessage } from '../api/errors';
-import { BrandLockup } from '../components/brand/Brand';
+import { IdentityLayout } from '../components/layout/IdentityLayout';
 import { useAppStore } from '../store/useAppStore';
 
 const loginSchema = z.object({
@@ -84,28 +83,7 @@ export const Login: React.FC = () => {
   const isLoading = loginMutation.isPending;
 
   return (
-    <main className="relative min-h-screen flex items-center justify-center overflow-hidden bg-slate-950 px-4 py-10">
-      {/* Dynamic background glow */}
-      <div
-        className="absolute -top-40 -left-40 w-96 h-96 rounded-full blur-3xl pointer-events-none opacity-20 motion-safe:animate-pulse motion-safe:transition-colors duration-500"
-        style={{ backgroundColor: 'var(--color-primary, #4F46E5)' }}
-      />
-      <div className="absolute -bottom-40 -right-40 w-96 h-96 rounded-full bg-violet-600/20 blur-3xl pointer-events-none" />
-
-      {/* Responsive Glassmorphic Form Card */}
-      <div className="relative w-full max-w-md z-10">
-        <div className="text-center mb-8">
-          <Link to="/" aria-label="EkaVio home" className="inline-block mb-5"><BrandLockup /></Link>
-
-          <h1 className="text-3xl font-bold tracking-tight text-white sm:text-4xl">
-            Welcome Back
-          </h1>
-          <p className="mt-2 text-sm text-slate-400">
-            Sign in to your business workspace
-          </p>
-        </div>
-
-        <div className="rounded-3xl border border-slate-800/80 bg-slate-900/70 backdrop-blur-xl p-6 sm:p-8 shadow-2xl">
+    <IdentityLayout title="Sign in" description="Open your EkaVio workspace.">
           {(logoutBlocked || reauthenticationRequired) && <div className="mb-5">
             <div ref={recoveryNotice} role="status" aria-atomic="true" tabIndex={-1} className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-3 text-sm text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]">
               {logoutStatus === 'pending' ? <>
@@ -150,8 +128,7 @@ export const Login: React.FC = () => {
               type="password"
               autoComplete="current-password"
               {...register('password')}
-              placeholder="••••••••"
-              icon={<Lock className="h-4 w-4" />}
+              icon={<Lock aria-hidden="true" className="h-4 w-4" />}
               error={errors.password?.message}
               disabled={isLoading || logoutBlocked}
             />
@@ -165,23 +142,12 @@ export const Login: React.FC = () => {
               className="w-full mt-3"
             >
               <span>Sign In to Ekavio</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight aria-hidden="true" className="w-4 h-4" />
             </Button>
             {loginMutation.isError && <p role="alert" className="error-text">{getErrorMessage(loginMutation.error, 'Authentication failed. Please verify credentials.')}</p>}
           </form>
-          <Link className="mt-4 block text-sm text-indigo-300" to="/forgot-password">Forgot password?</Link>
-
-          <div className="mt-6 pt-5 border-t border-slate-800/80 flex items-center justify-center gap-2 text-xs text-slate-400">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            <span>Secure, revocable session</span>
-          </div>
-        </div>
-
-        <p className="mt-6 text-center text-xs text-slate-500">
-          &copy; {new Date().getFullYear()} EkaVio. <Link to="/privacy">Privacy overview</Link>
-        </p>
-      </div>
-    </main>
+          <Link className="identity-help-link" to="/forgot-password">Forgot password?</Link>
+    </IdentityLayout>
   );
 };
 

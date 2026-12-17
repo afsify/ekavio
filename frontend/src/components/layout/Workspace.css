@@ -1,4 +1,4 @@
-.ux-shell {
+.ux-shell, .public-site, .identity-layout {
   --canvas: #f6f7fa;
   --surface: #fff;
   --surface-muted: #f1f3f8;
@@ -15,7 +15,7 @@
   color: var(--text);
   background: var(--canvas);
 }
-.dark .ux-shell {
+.dark :is(.ux-shell,.public-site,.identity-layout) {
   --canvas: #101219;
   --surface: #191d27;
   --surface-muted: #222936;

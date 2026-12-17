@@ -5,7 +5,7 @@ import { publicClient, client } from '../../api/client';
 import { getErrorMessage } from '../../api/errors';
 import { Input } from '../../components/ui/Input';
 import { useAppStore } from '../../store/useAppStore';
-import { BrandLockup } from '../../components/brand/Brand';
+import { IdentityLayout } from '../../components/layout/IdentityLayout';
 
 type Action = 'forgot' | 'reset' | 'verify' | 'invite';
 // StrictMode may call initializers twice. Cache only until the component effect;
@@ -79,15 +79,14 @@ export default function AccountActionPage({ action }: { action: Action }) {
   const invitationHelp = 'Ask your workspace administrator for a new invitation link.';
   const passwordMismatch = confirm && password !== confirm ? 'Passwords do not match' : undefined;
 
-  return <main className="min-h-screen flex items-center justify-center px-4 py-10"><section className="panel page-stack w-full max-w-md">
-    <Link to="/" aria-label="EkaVio home"><BrandLockup /></Link><h1 className="text-2xl font-semibold">{titles[action]}</h1>
+  return <IdentityLayout title={titles[action]}>
     {submit.isSuccess ? <>
       <p role="status">{submit.data.message}{submit.data.joinedExistingAccount && ' Return to your workspace and refresh it to see the organization.'}</p>
-      {isForgot && <p className="muted">Allow time for delivery and check your spam folder too. Wait at least one minute before requesting another link. If recovery is still unavailable, contact your workspace administrator.</p>}
+      {isForgot && <p className="muted">If email delivery is enabled, check your inbox and spam folder. Wait at least one minute before another request. Contact your workspace administrator if recovery is unavailable.</p>}
       {isReset && <p className="muted">Use your new password when you sign in.</p>}
       {isInvitation && !submit.data.joinedExistingAccount && <p className="muted">Sign in using your verified email and new password.</p>}
     </> : <>
-      {isForgot ? <p className="muted">Password reset messages can only go to the verified email on your account. Entering an address here does not verify it. If email delivery is unavailable in your workspace, contact your workspace administrator.</p> : <>
+      {isForgot ? <p className="muted">You need a verified email and enabled delivery to receive a reset link. If email delivery is disabled in staging, contact your workspace administrator.</p> : <>
         {!token && <p role="alert">{isInvitation ? 'This invitation link is missing. ' + invitationHelp : isReset ? 'This password reset link is missing. Request a new reset link below.' : 'This link is missing. Request a new link.'}</p>}
         {inspection.isPending && token && <p role="status">{isInvitation ? 'Checking your invitation…' : isReset ? 'Checking your password reset link…' : 'Checking your secure link…'}</p>}
         {inspection.isError && <p role="alert">
@@ -107,7 +106,7 @@ export default function AccountActionPage({ action }: { action: Action }) {
         submit.mutate(revision);
       }}>
         {invitation && <>
-          <dl className="space-y-2 [overflow-wrap:anywhere]">
+          <dl className="identity-facts space-y-2">
             <div><dt className="muted text-sm">Organization</dt><dd className="font-semibold">{invitation.organizationName}</dd></div>
             <div><dt className="muted text-sm">Invited name</dt><dd>{invitation.name}</dd></div>
           </dl>
@@ -145,5 +144,5 @@ export default function AccountActionPage({ action }: { action: Action }) {
       <Link className="quiet-button" to="/login">Back to sign in</Link>
       <Link className="quiet-button" to="/forgot-password">Request a new reset link</Link>
     </div> : <Link className="quiet-button" to="/login">Back to sign in</Link>}
-  </section></main>;
+  </IdentityLayout>;
 }
