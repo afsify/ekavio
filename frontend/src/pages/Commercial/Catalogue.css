@@ -1,0 +1,61 @@
+.commercial-workspace > fieldset { gap: var(--section-gap); }
+.commercial-workspace > fieldset > section { padding: clamp(14px, 2vw, 24px); border-radius: var(--sheet-radius); }
+.commercial-workspace .page-heading { display: flex; justify-content: space-between; }
+.commercial-workspace h2 { font-size: 1.05rem; font-weight: 650; }
+.offer-index { font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.offer-index > details { border-top: 1px solid var(--border); }
+.offer-index > details > summary, .offer-columns {
+  display: grid; align-items: center; gap: 10px;
+  grid-template-columns: minmax(0,2fr) repeat(2,minmax(0,1.15fr)) .55fr 110px 20px;
+  padding: 12px 8px; list-style: none;
+}
+.offer-index > details > summary { min-height: 56px; cursor: pointer; border-radius: var(--radius-control); }
+.offer-columns, .offer-index > details > summary small { color: var(--text-muted); font-size: .78rem; font-weight: 550; }
+.offer-index > details > summary small { display: none; }
+.offer-index > details > summary b { font-weight: 620; }
+.offer-index > details > summary b + small { display: block; }
+.offer-index > details > summary:hover, .offer-index > details[open] > summary { background: var(--wash); }
+.offer-index > details > summary::-webkit-details-marker { display: none; }
+.offer-index > details[open] > summary svg { transform: rotate(180deg); }
+.offer-state { width: fit-content; border-radius: 20px; padding: 4px 9px; background: var(--surface-muted); color: var(--text-secondary); font-size: .78rem; font-weight: 550; }
+.offer-state[data-live=true] { color: var(--workspace-accent); background: var(--wash); }
+.offer-index > details > div { background: transparent; border: none; padding: 16px 8px; }
+.offer-index fieldset { gap: 12px; }
+.offer-index fieldset > div { flex-wrap: wrap; margin-top: 0; min-width: 0; }
+.offer-index fieldset > button { justify-self: start; width: auto; min-height: 44px; }
+@media (max-width: 1179px) {
+  .offer-columns { display: none; }
+  .offer-index > details > summary { grid-template-columns: repeat(3,minmax(0,1fr)) 20px; }
+  .offer-index > details > summary > span:first-child { grid-column: 1 / 3; }
+  .offer-index > details > summary svg { grid-area: 1 / 4; }
+  .offer-state { grid-area: 1 / 3; }
+  .offer-index > details > summary small { display: block; }
+}
+@media (max-width: 550px) {
+  .offer-index > details > summary { grid-template-columns: repeat(2,minmax(0,1fr)) 20px; padding-inline: 0; gap: 8px; }
+  .offer-index > details > summary svg { grid-area: 1 / 3; }
+  .offer-index > details > summary > span:first-child { grid-column: 1 / 3; }
+  .offer-state { grid-area: 3 / 1; }
+  .offer-index > details > summary > span:nth-child(4) { grid-area: 3 / 2; }
+  .offer-index > details > summary > span:nth-child(4) small { display: inline; }
+  .offer-index > details > div { padding-inline: 0; }
+}
+
+.commercial-workspace h2#intake-requests { scroll-margin-top: 150px; }
+.commercial-workspace .mb-5 > svg { flex-shrink: 0; color: var(--workspace-accent); }
+.offer-index fieldset summary { min-height: 44px; padding-block: 10px; }
+
+.offer-index .pricing-fields { gap: 16px; }
+.offer-index .pricing-fields select { min-height: 44px; }
+.offer-index .pricing-actions { display: flex; align-items: end; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
+.pricing-publication { min-width: 0; flex: 1 1 240px; }
+.pricing-publication label { display: flex; align-items: center; gap: 10px; min-height: 44px; width: fit-content; cursor: pointer; font-weight: 650; }
+.pricing-publication input { width: 20px; height: 20px; accent-color: var(--workspace-accent); }
+.pricing-publication p { margin: 0 0 4px; }
+.pricing-effect { font-weight: 550; }
+.pricing-save { min-height: 44px; flex-shrink: 0; }
+.offer-index .pricing-preview { border-top: 1px solid var(--border); }
+.pricing-preview > summary { cursor: pointer; width: fit-content; font-weight: 600; }
+@media (max-width: 550px) { .pricing-save { width: 100%; } }
+
+.offer-index summary .offer-state { min-width: 0; }

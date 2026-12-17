@@ -143,7 +143,7 @@ test('Services coalesces a typing burst and refreshes the two catalogue views af
     if (request.method() === 'POST') writes++;
   });
   await page.goto('/services');
-  await expect(page.getByText('Available in selected branch')).toBeVisible();
+  await expect(page.getByText('Available', { exact: true })).toBeVisible();
   expect(reads).toEqual(expect.arrayContaining(['organization', 'branch']));
   const initial = reads.length;
   await page.getByRole('searchbox', { name: 'Search services' }).pressSequentially('Consultation', { delay: 10 });

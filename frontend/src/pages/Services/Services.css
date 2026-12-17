@@ -1,25 +1,37 @@
-.services-workspace .services-toolbar { display: flex; align-items: end; gap: 20px; }
-.services-toolbar > :first-child { flex: 1 1 280px; }
-.services-scope { flex: 1 1 260px; font-size: .875rem; }
-.services-scope p { margin-top: 4px; }
-.services-workspace .catalogue-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
-.services-workspace .record-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.service-card-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
-.service-card-heading h2 { overflow-wrap: anywhere; font-size: 1.125rem; line-height: 1.5; }
-.service-card-heading .status-badge { flex-shrink: 0; }
-.service-branch { border-top: 1px solid var(--border); padding-top: 12px; font-size: .875rem; }
-.service-branch strong { display: block; margin-bottom: 4px; }
-.services-workspace .record-actions { margin-top: auto; padding-top: 4px; display: flex; flex-wrap: wrap; gap: 8px; }
-.services-workspace .record-actions button { flex: 1; min-height: 44px; }
+.ux-shell .services-workspace { gap: var(--section-gap); }
+.services-workspace .services-toolbar.panel { background: transparent; border: 0; padding: 0; gap: 12px; }
+.services-workspace .catalogue-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; background: var(--surface); border-radius: var(--sheet-radius); border: 1px solid var(--border); }
+.services-workspace .catalogue-grid .record-card { border: none; border-radius: 0; padding: 14px 16px; gap: 6px; overflow-wrap: anywhere; background: transparent; font-size: .875rem; }
+.services-workspace .catalogue-grid .record-card + .record-card { border-top: 1px solid var(--border); }
+.service-card-heading { display: flex; flex-flow: row wrap; align-items: center; gap: 6px 12px; justify-content: start; }
+.service-card-heading h2 { font-size: .975rem; font-weight: 650; }
+.service-description { color: var(--text-muted); }
+.service-branch { border: none; padding: 0; color: var(--text-secondary); }
+.service-branch strong, .service-columns { display: none; }
+.services-workspace .record-actions { margin-top: 6px; gap: 8px; }
+@media (min-width: 1200px) {
+  .services-workspace .catalogue-grid .record-card, .service-columns {
+    display: grid; grid-template-columns: minmax(0,2fr) minmax(90px,.65fr) minmax(0,1fr) 245px;
+    column-gap: 20px; align-items: center; padding-inline: 20px;
+  }
+  .service-columns { padding-block: 12px; border-bottom: 1px solid var(--border); color: var(--text-secondary); font-size: .8rem; font-weight: 600; }
+  .service-description { grid-area: 2 / 1; }
+  .service-branch { grid-area: 1 / 3 / 3; }
+  .services-workspace .record-actions { grid-area: 1 / 4 / 3; align-self: center; margin: 0; padding: 0; }
+  .services-workspace .record-card > p.muted { grid-area: 1 / 2 / 3; }
+}
 .service-providers { display: grid; gap: 24px; }
 .service-provider-section { display: grid; gap: 12px; min-width: 0; }
 .service-provider-section h2 { font-weight: 600; }
 .service-provider-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
 .service-provider-row span { overflow-wrap: anywhere; min-width: 0; }
 .service-provider-row button { min-height: 44px; flex-shrink: 0; }
+
 @media (max-width: 767px) {
-  .services-workspace .services-toolbar { flex-direction: column; align-items: stretch; }
-  .services-toolbar > :first-child, .services-scope { flex-basis: auto; }
-  .service-card-heading { flex-direction: column; }
-  .service-provider-row { align-items: stretch; flex-direction: column; }
+  .services-workspace .record-actions > button { flex: 1; }
+  .services-workspace .services-toolbar, .service-provider-row { flex-direction: column; align-items: stretch; }
 }
+
+.services-count { color: var(--text-secondary); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.service-branch strong { display: inline; margin-right: .4em; font-weight: 600; }
+@media (min-width: 1200px) { .service-branch strong { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; } }
