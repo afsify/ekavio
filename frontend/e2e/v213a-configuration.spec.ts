@@ -129,13 +129,15 @@ test(`CRM draft keyboard and branch context ${width}px ${mode}`, async ({ page }
 });
 }
 test('live permission revocation closes the old CRM editor without submitting its draft', async ({ page }) => {
+  await page.clock.install();
   const fixture = await configuration(page); await page.goto('/crm');
   await page.getByRole('button', { name: 'Create lead', exact: true }).click();
   await page.getByLabel('Lead name', { exact: true }).fill('QA old-authority draft');
   fixture.revoke();
-  // Exercise the same visible-page event used by React Query authority refresh;
-  // do not reach into the application's store or overwrite client permissions.
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  // Advance the real foreground polling interval without changing query options or the app store.
+  const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/organization/context' && response.ok());
+  await page.clock.fastForward(30_000);
+  await refreshed;
   await expect(page.getByRole('button', { name: 'Create lead', exact: true })).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0); expect(fixture.writes).toEqual([]);
 });

@@ -1,0 +1,14 @@
+
+.public-site .onboarding-layout { padding-block: clamp(24px, 6vh, 64px); }
+.public-onboarding-card {
+  width: min(100%, 560px);
+  margin-inline: auto;
+  background: var(--surface);
+  padding: clamp(16px, 4vw, 30px);
+  border: 1px solid var(--border);
+  border-radius: var(--sheet-radius);
+  overflow-wrap: anywhere;
+}
+.public-onboarding-card h1 { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.18; font-weight: 680; letter-spacing: -.025em; }
+.workspace-setup-summary { background: var(--surface-muted); border-radius: var(--radius-control); padding: 14px; }
+.public-onboarding-card [role=alert] { border-inline-start: 3px solid var(--error); padding: 8px 10px; color: var(--error); background: var(--surface-muted); }

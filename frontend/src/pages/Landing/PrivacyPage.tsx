@@ -1,2 +1,31 @@
+import { Link } from 'react-router-dom';
 import { PublicFooter } from './PublicFooter';
-export default function PrivacyPage() { return <><article className="public-container public-section public-copy"><p className="public-eyebrow">Privacy overview</p><h1>Your information has a purpose.</h1><p>This short overview describes the current staging experience. It is not a claim of legal certification or a substitute for a reviewed production privacy policy.</p><h2>Access requests</h2><p>Business name, business type, contact name, phone, optional email and your note are used to review your request and discuss commercial terms. Please do not include clinical records, payment credentials or other sensitive material in a note.</p><h2>Authenticated work</h2><p>Organizations manage their own operational records. Server-enforced organization, branch and permission boundaries limit access. Platform operators review commercial requests and agreements.</p><h2>Browser storage</h2><p>The refresh credential is kept in a secure HttpOnly authentication cookie. Access credentials are not stored in Local Storage or Session Storage. An appearance preference may be saved on this device. We do not add advertising cookies or marketing trackers.</p><h2>Staging and retention</h2><p>Use disposable staging data only. Real customer data remains NO-GO. Recovery and always-on hosting requirements remain open; this page does not promise production availability or a deletion schedule.</p><h2>Questions</h2><p>Use the contact details supplied by your EkaVio operator. No unverified support address or statutory claim is published here. A production legal review remains separate.</p></article><PublicFooter /></>; }
+
+const topics = [
+  ['access-requests', 'Access requests', 'The business and contact details you submit are used to review your request and discuss terms. The owner email is used for mailbox verification during setup. Please keep patient records, payment credentials and other sensitive information out of notes.'],
+  ['workspace-data', 'Workspace records', 'Authorized members work with records for their organization and branch. Platform operators review commercial requests and agreements.'],
+  ['browser-storage', 'Browser storage', 'An HttpOnly cookie supports session renewal. Access tokens are held in memory. Your device may store appearance preferences and browser state needed for session recovery.'],
+  ['staging', 'Staging use', 'Use fictional records only. Contact your EkaVio operator if you have questions about the staging environment or the handling of information you submitted.'],
+] as const;
+
+export default function PrivacyPage() {
+  return <>
+    <article className="public-container public-section public-copy">
+      <header className="public-section-intro">
+        <p className="public-eyebrow">EkaVio staging</p>
+        <h1>Privacy overview</h1>
+        <p>How this staging experience uses the information you provide.</p>
+      </header>
+      <nav className="privacy-topics" aria-label="Privacy topics">
+        {topics.map(([id, label]) => <a className="quiet-button" href={'#' + id} key={id}>{label}</a>)}
+      </nav>
+      <div className="privacy-sections">
+        {topics.map(([id, label, body]) => <section key={id} id={id} aria-labelledby={id + '-heading'}>
+          <h2 id={id + '-heading'}>{label}</h2><p>{body}</p>
+        </section>)}
+      </div>
+      <Link className="public-text-link" to="/">Back to product</Link>
+    </article>
+    <PublicFooter />
+  </>;
+}

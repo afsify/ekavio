@@ -44,6 +44,8 @@ test('More trigger controls the real drawer and keyboard returns focus', async (
     await page.keyboard.press('Escape'); await expect(more).toBeFocused(); await expect(more).toHaveAttribute('aria-expanded', 'false');
   }
   expect(await page.locator(`[id="${target}"]`).count()).toBe(1);
+  await page.setViewportSize({ width: 768, height: 800 });
+  await expect(more).toBeHidden();
   const menu = page.getByRole('button', { name: 'Open navigation', exact: true });
   await expect(menu).toHaveAttribute('aria-controls', target!); await expect(menu).not.toHaveAttribute('aria-haspopup', /.*/); await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await menu.focus(); await page.keyboard.press('Enter'); await expect(menu).toHaveAttribute('aria-expanded', 'true');

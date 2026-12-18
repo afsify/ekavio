@@ -36,6 +36,10 @@ export const createAuthRateLimiter = () => rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: (request) => !sensitiveAuthPaths.has(request.path),
+  handler: (_request, response, _next, options) => {
+    response.setHeader('X-EkaVio-Rate-Limit-Scope', 'auth');
+    response.status(options.statusCode).send(options.message);
+  },
   message: {
     status: 'fail',
     message: 'Too many authentication attempts from this IP, please try again later',
@@ -93,6 +97,10 @@ export const createApp = ({
     max: 100,
     standardHeaders: true,
     legacyHeaders: false,
+    handler: (_request, response, _next, options) => {
+      response.setHeader('X-EkaVio-Rate-Limit-Scope', 'api');
+      response.status(options.statusCode).send(options.message);
+    },
     message: {
       status: 'fail',
       message: 'Too many requests from this IP, please try again after 15 minutes',
@@ -114,6 +122,7 @@ export const createApp = ({
   app.use(cors({
     origin: createOriginPolicy(config.httpAllowedOrigins),
     credentials: true,
+    exposedHeaders: ['Retry-After', 'RateLimit', 'RateLimit-Policy', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'X-EkaVio-Rate-Limit-Scope'],
   }));
   app.use(express.json());
 

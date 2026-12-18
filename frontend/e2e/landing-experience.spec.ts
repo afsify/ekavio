@@ -47,8 +47,8 @@ for (const width of [320, 390, 768, 1440]) for (const mode of ['light', 'dark', 
     await expect(page.locator('html')).toHaveAttribute('data-theme', mode === 'light' ? 'light' : 'dark');
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-    await expect(page.getByRole('region', { name: 'Illustrative EkaVio workspace' }).or(page.getByRole('figure', { name: 'Illustrative EkaVio workspace' }))).toBeVisible();
-    await expectReadableText(page.locator('.public-hero h1,.public-hero .public-lead,.public-hero .public-eyebrow,.public-reassurance li,.public-actions a,.public-section h2,.public-section p.muted,.public-module li,.public-audience span,.public-core p'), 12);
+    await expect(page.getByRole('figure', { name: 'From booking to service' })).toBeVisible();
+    await expectReadableText(page.locator('.public-hero h1,.public-hero .public-lead,.public-hero .public-eyebrow,.public-intake-note,.public-actions a,.public-section h2,.public-section p.muted,.public-capabilities h3,.public-capabilities p'), 12);
     for (const control of await page.locator('.public-actions a, .public-header .quiet-button').filter({ visible: true }).all()) {
       const box = (await control.boundingBox())!;
       expect(box.height, await control.innerText().catch(() => 'control')).toBeGreaterThanOrEqual(44);
@@ -95,7 +95,7 @@ test('public appearance keyboard, saved preference, live System and login entry'
   await trigger.click(); await page.getByRole('button', { name: 'Done', exact: true }).focus();
   await page.keyboard.press('Tab'); await expect(page.getByRole('dialog', { name: 'Appearance' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Open public navigation' }).click();
-  await page.getByRole('dialog', { name: 'Public navigation' }).getByRole('link', { name: 'Login', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Public navigation' }).getByRole('link', { name: 'Sign in', exact: true }).click();
   await expect(page.getByLabel('Phone or email', { exact: true })).toBeVisible();
 });
 

@@ -26,7 +26,7 @@ it('scrubs the handoff, requests mail generically and never opens password setup
   expect(window.location.hash).toBe('');
   expect(screen.queryByLabelText('Password', { exact: true })).toBeNull();
   fireEvent.click(send);
-  expect((await screen.findByRole('status')).textContent).toContain('Check your inbox');
+  expect((await screen.findByRole('status')).textContent).toContain('email delivery is enabled');
   expect(post).toHaveBeenLastCalledWith('/public/onboarding/request-mailbox', { token: handoff }, expect.any(Object));
   expect(screen.queryByLabelText(/email/i)).toBeNull();
 });

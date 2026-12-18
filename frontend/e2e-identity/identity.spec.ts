@@ -74,7 +74,7 @@ for (const theme of ['Light', 'Dark', 'System']) test(`committed refresh respons
   await expect(notice).toContainText('Sign in again to continue.');
   await expect(notice).toContainText('check the record before trying again.');
   await expect(notice).toBeFocused();
-  await expect(notice).toHaveCSS('outline-width', '2px');
+  await expect(notice).toHaveCSS('outline-width', '3px');
   await expect(notice).toHaveCSS('animation-name', 'none');
   for (const width of [320, 390, 768, 1440]) {
     await test.step(`${width}px recovery notice`, async () => {

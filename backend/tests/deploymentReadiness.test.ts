@@ -119,6 +119,25 @@ test('sensitive authentication endpoints have a bounded single-process rate limi
   }
   const limited = await fetch(`${baseUrl}/api/auth/login`, { method: 'POST' });
   assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('x-ekavio-rate-limit-scope'), 'auth');
+  assert.ok(Number(limited.headers.get('retry-after')) > 0);
   const nonSensitive = await fetch(`${baseUrl}/api/auth/status`);
   assert.equal(nonSensitive.status, 204);
+});
+
+test('the API quota still rejects request 101 and exposes cooldown metadata to approved origins', async (context) => {
+  const baseUrl = await listen(context, createApp({ config: localConfig }));
+  const headers = { Origin: 'http://localhost:5173' };
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const response = await fetch(baseUrl + '/api/synthetic-missing-route', { headers });
+    assert.equal(response.status, 404);
+    await response.text();
+  }
+  const limited = await fetch(baseUrl + '/api/synthetic-missing-route', { headers });
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get('x-ekavio-rate-limit-scope'), 'api');
+  assert.ok(Number(limited.headers.get('retry-after')) > 0);
+  const exposed = limited.headers.get('access-control-expose-headers')?.toLowerCase();
+  assert.match(exposed ?? '', /retry-after/);
+  assert.match(exposed ?? '', /x-ekavio-rate-limit-scope/);
 });
