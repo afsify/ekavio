@@ -4,11 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import AccountActionPage from '../pages/Identity/AccountActionPage';
+import type { AppState } from '../store/useAppStore';
 
 const api = vi.hoisted(() => ({ inspectAndAccept: vi.fn(), acceptExisting: vi.fn(), signedIn: false, clearSession: vi.fn() }));
 vi.mock('../api/client', () => ({ publicClient: { post: api.inspectAndAccept }, client: { post: api.acceptExisting } }));
 vi.mock('../store/useAppStore', () => ({ useAppStore: Object.assign(
-  (selector: (state: { isAuthenticated: boolean }) => unknown) => selector({ isAuthenticated: api.signedIn }),
+  (selector: (state: Pick<AppState, 'isAuthenticated' | 'theme'>) => unknown) => selector({
+    isAuthenticated: api.signedIn,
+    theme: { mode: 'system', primaryColor: '#4F46E5' },
+  }),
   { getState: () => ({ clearSession: api.clearSession }) },
 ) }));
 
@@ -51,6 +55,7 @@ it('waits for a valid inspection, strips its fragment under StrictMode and keeps
   api.inspectAndAccept.mockReturnValue(new Promise(resolve => { finish = resolve; }));
   const query = renderAction();
   expect(window.location.hash).toBe('');
+  expect(screen.getByRole('button', { name: 'Appearance: System' })).toBeTruthy();
   expect(screen.getByRole('status').textContent).toBe('Checking your invitation…');
   expect(screen.queryByRole('button', { name: 'Accept invitation' })).toBeNull();
   expect(screen.queryByText(organization)).toBeNull();
