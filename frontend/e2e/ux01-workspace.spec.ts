@@ -14,7 +14,7 @@ for (const width of [320, 360, 390, 768, 1024, 1280, 1440]) for (const theme of 
     await expect.poll(overflow).toBe(true);
     await page.screenshot({ path: `test-results/ux01/${width}-${theme}-shell.png`, fullPage: true });
     if (width < 1024) {
-      const trigger = page.getByRole('button', { name: 'Open navigation', exact: true });
+      const trigger = page.getByRole('button', { name: width < 768 ? 'More' : 'Open navigation', exact: true });
       await trigger.click();
       const sidebar = page.getByRole('complementary', { name: 'Workspace sidebar' });
       await expect(sidebar.getByRole('link', { name: 'EkaVio workspace', exact: true })).toBeFocused();

@@ -25,7 +25,7 @@ for (const width of [320,1024]) for (const mode of ['light','dark','system']) te
   const state = await workspace(page); state.session.memberships[0].orgName = 'QA organization with an exceptionally long descriptive business and branch context name'; state.session.user.name = 'QA team member with a long account display name';
   await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.addInitScript(mode => localStorage.setItem('ekavio-ui-preferences', JSON.stringify({ mode, primaryColor: '#4F46E5' })), mode);
-  await page.goto('/customers'); await expect(page.getByRole('switch', { name: 'Dark appearance' })).toBeVisible();
+  await page.goto('/customers'); await expect(page.getByRole('button', { name: 'Account menu', exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: 'Account menu' }).click(); const account = page.getByRole('dialog', { name: 'Your account' });
   await expect(account.getByText(state.session.user.name, { exact: true })).toBeVisible(); await account.getByRole('radio', { name: 'Light', exact: true }).focus(); await page.keyboard.press('ArrowRight'); await expect(account.getByRole('radio', { name: 'Dark', exact: true })).toBeChecked();
@@ -105,7 +105,11 @@ for (const mode of ['light','dark','system']) test(`CRM scoped accessibility and
     return (Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
   }));
   expect(ratios.length).toBeGreaterThanOrEqual(8); for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
-  const toggle = page.getByRole('switch', { name: 'Dark appearance' }); await expect(toggle).toHaveAccessibleName('Dark appearance');
+  const accountTrigger = page.getByRole('button', { name: 'Account menu', exact: true });
+  await accountTrigger.press('Enter');
+  const appearance = page.getByRole('dialog', { name: 'Your account' }).getByRole('group', { name: 'Appearance' });
+  await expect(appearance.getByRole('radio', { name: mode[0].toUpperCase() + mode.slice(1), exact: true })).toBeChecked();
+  await page.keyboard.press('Escape'); await expect(accountTrigger).toBeFocused();
   await dueToday.click();
   await expect(page.getByRole('heading', { name: 'QA discuss the next consultation', exact: true })).toBeVisible();
   const open = page.getByRole('button', { name: 'Open lead', exact: true });

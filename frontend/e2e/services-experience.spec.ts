@@ -83,20 +83,40 @@ for (const width of [320, 768, 1440]) for (const mode of ['light', 'dark', 'syst
 test('Services preserves server pagination, search, empty state and unknown branch evidence', async ({ page }) => {
   const fixture = await workspace(page);
   for (let i = 1; i <= 21; i++) fixture.services.push({ id: `qa-${i}`, name: `QA service ${i}`, description: null, durationMinutes: 30, active: true });
+  const branchPage = [fixture.services[0], ...Array.from({ length: 99 }, (_, index) => ({ ...fixture.services[0], id: 'other-branch-item-' + index }))];
+  let complete = false;
+  const catalogueRequests: URLSearchParams[] = [];
   await page.route('**/api/services?**', async route => {
-    if (new URL(route.request().url()).searchParams.get('scope') === 'branch') return route.fulfill({ json: { data: [], pagination: { totalPages: 0 } } });
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('scope') === 'branch') {
+      const data = complete ? [] : branchPage;
+      return route.fulfill({ json: { data, pagination: { page: 1, limit: 100, total: complete ? 0 : 101, totalPages: complete ? 0 : 2 } } });
+    }
+    if (params.get('scope') === 'organization') catalogueRequests.push(params);
     await route.fallback();
   });
   await page.goto('/services');
   await expect(page.getByText('Page 1 of 2')).toBeVisible();
-  await expect(page.getByText('Branch availability not confirmed', { exact: false })).toHaveCount(20);
+  const card = (name: string) => page.getByRole('article').filter({ has: page.getByRole('heading', { name, exact: true }) });
+  await expect(card('QA service 1').getByText('Available', { exact: true })).toBeVisible();
+  await expect(page.getByText('Availability unconfirmed', { exact: true })).toHaveCount(19);
+  await expect(page.getByText('Not available', { exact: true })).toHaveCount(0);
+  expect(catalogueRequests.at(-1)?.get('limit')).toBe('20');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'QA service 21', exact: true })).toBeVisible();
   await expect(page.locator('.record-card')).toHaveCount(1);
+  expect(catalogueRequests.at(-1)?.get('page')).toBe('2');
+  await expect(card('QA service 21').getByText('Availability unconfirmed', { exact: true })).toBeVisible();
   await page.getByRole('searchbox', { name: 'Search services' }).fill('no-match');
   await expect(page.getByRole('heading', { name: 'No matching services' })).toBeVisible();
-  await page.getByRole('button', { name: 'Clear search', exact: true }).first().click();
+  expect(catalogueRequests.at(-1)?.get('search')).toBe('no-match');
+  expect(catalogueRequests.at(-1)?.get('page')).toBe('1');
+  await page.getByRole('region', { name: 'Catalogue search' }).getByRole('button', { name: 'Clear search', exact: true }).click();
   await expect(page.getByText('Page 1 of 2')).toBeVisible();
+  complete = true;
+  await page.reload();
+  await expect(page.getByText('Not available', { exact: true })).toHaveCount(20);
+  await expect(page.getByText('Availability unconfirmed', { exact: true })).toHaveCount(0);
 });
 
 test('Services read-only user retains provider inspection without write controls', async ({ page }) => {

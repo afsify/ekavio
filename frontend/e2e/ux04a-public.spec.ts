@@ -24,7 +24,7 @@ for (const [width, mode] of [[320, 'light'], [390, 'dark'], [768, 'system'], [14
     await page.getByLabel('Business name', { exact: true }).fill('SYNTHETIC UX04A Example');
     await page.getByLabel('Contact name', { exact: true }).fill('QA Owner');
     await page.getByLabel('Owner enrollment email', { exact: true }).fill(`UX04A-${width}@example.invalid`);
-    await expect(page.getByLabel('Owner enrollment email')).toHaveAccessibleDescription(/secure account setup and recovery after verification/);
+    await expect(page.getByLabel('Owner enrollment email')).toHaveAccessibleDescription(/Use the future owner’s mailbox\. Delivery and verification depend on your environment’s email setup\./);
     if (width === 320) {
       const country = page.getByLabel('Phone number country', { exact: true });
       await country.focus(); await expect(country).toBeFocused();
@@ -73,7 +73,7 @@ test('UX04A pricing loading, retry and honest empty state', async ({ page }) => 
   });
   await page.goto('/');
   try { await expect(page.getByText('Loading current offers…')).toBeVisible(); } finally { release(); }
-  await expect(page.getByRole('alert')).toContainText('Pricing is unavailable');
+  await expect(page.getByRole('alert')).toContainText('We couldn’t load current offers. Retry before choosing your setup.');
   await page.getByRole('button', { name: 'Retry pricing' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Staging access requests are currently paused.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue to business details' })).toHaveCount(0);

@@ -68,7 +68,7 @@ test('privacy remains available when the backend network fails', async ({ page }
   await workspace(page);
   await page.route('http://127.0.0.1:5009/**', route => route.abort('connectionfailed'));
   await page.goto('/privacy');
-  await expect(page.getByRole('heading', { name: 'Your information has a purpose.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Privacy overview', level: 1 })).toBeVisible();
   await expect(page.getByRole('complementary', { name: 'Workspace sidebar' })).toHaveCount(0);
   await info.attach('network-failure-timings', { body: JSON.stringify(await timings(page)), contentType: 'application/json' });
 });
@@ -111,7 +111,7 @@ for (const theme of ['light', 'dark', 'system'] as const) {
       for (const width of [320, 390, 768, 1440]) {
         await page.setViewportSize({ width, height: 900 });
         await expect(notice).toBeVisible();
-        await expect(notice).toHaveCSS('outline-width', '2px');
+        await expect(notice).toHaveCSS('outline-width', '3px');
         expect(await notice.evaluate(node => node.scrollWidth <= node.clientWidth &&
           node.scrollHeight <= node.clientHeight && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         const contrast = await notice.evaluate(node => {

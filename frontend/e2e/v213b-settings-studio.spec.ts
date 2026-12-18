@@ -93,6 +93,7 @@ test('V2-13B employee and unentitled module configuration restrictions', async (
 });
 
 test('V2-13B hub workspace replacement and live authority revocation clear scoped search', async ({ page }) => {
+  await page.clock.install();
   const f = await fixture(page), org = randomUUID(), branch = randomUUID();
   f.state.session.memberships.push({ id: randomUUID(), organizationId: org, tenantId: org, orgName: 'QA second settings workspace', role: 'admin', branchIds: [branch], branches: [{ id: branch, name: 'Second Main', code: 'second' }] });
   await page.route('http://127.0.0.1:5009/api/auth/refresh', route => {
@@ -108,7 +109,8 @@ test('V2-13B hub workspace replacement and live authority revocation clear scope
   await hub(page).getByRole('searchbox', { name: 'Search settings' }).fill('Data');
   f.permissions.splice(0);
   const refreshed = page.waitForResponse(response => response.url().endsWith('/organization/context') && response.status() === 200);
-  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')));
+  // A visible tab refreshes authoritative permissions on the foreground poll.
+  await page.clock.fastForward(30_000);
   await refreshed;
   await expect(hub(page).getByRole('link', { name: /Data & Forms/ })).toHaveCount(0);
   await expect(hub(page).getByRole('searchbox', { name: 'Search settings' })).toHaveValue('');

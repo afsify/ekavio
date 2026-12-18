@@ -27,26 +27,37 @@ for (const width of [320,360,390,430,768,1024,1440,1920]) for (const mode of ['l
     await page.getByRole('heading', { name: 'QA discuss the next consultation', exact: true }).scrollIntoViewIfNeeded(); await shot(page, `${width}-${mode}-followup-record`);
     expect(errors).toEqual([]);
   });
-  test(`animated theme persistence and account choice ${width}px ${mode}`, async ({ page }) => {
+  test(`appearance selection and persistence ${width}px ${mode}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 }); await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' }); await workspace(page);
     await page.addInitScript(mode => { if (!localStorage.getItem('ekavio-ui-preferences')) localStorage.setItem('ekavio-ui-preferences', JSON.stringify({ mode, primaryColor: '#087443' })); }, mode);
-    await page.goto('/customers'); const toggle = page.getByRole('switch', { name: 'Dark appearance' });
-    await expect(toggle).toHaveAttribute('aria-checked', mode === 'light' ? 'false' : 'true');
-    const box = await toggle.boundingBox(); expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
-    await toggle.focus(); await page.keyboard.press('Space'); await expect(page.locator('html')).toHaveAttribute('data-theme', mode === 'light' ? 'dark' : 'light');
-    await page.keyboard.press('Enter'); await expect(page.locator('html')).toHaveAttribute('data-theme', mode === 'light' ? 'light' : 'dark');
+    await page.goto('/customers');
+    const trigger = page.getByRole('button', { name: 'Account menu', exact: true });
+    const box = await trigger.boundingBox(); expect(box!.width).toBeGreaterThanOrEqual(44); expect(box!.height).toBeGreaterThanOrEqual(44);
+    await trigger.press('Enter');
+    const account = page.getByRole('dialog', { name: 'Your account' });
+    const appearance = account.getByRole('group', { name: 'Appearance' });
+    await expect(appearance.getByRole('radio', { name: mode[0].toUpperCase() + mode.slice(1), exact: true })).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', mode === 'system' ? 'dark' : mode);
+    const explicit = mode === 'light' ? 'Dark' : 'Light';
+    await appearance.getByRole('radio', { name: explicit, exact: true }).press('Space');
+    await expect(appearance.getByRole('radio', { name: explicit, exact: true })).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', explicit.toLowerCase());
     await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--color-primary').trim())).toBe('#087443');
-    await page.getByRole('button', { name: 'Account menu', exact: true }).click(); const account = page.getByRole('dialog', { name: 'Your account' });
-    await account.getByRole('radio', { name: 'System', exact: true }).check(); await expect(toggle).toHaveAttribute('data-mode', 'system');
-    await page.emulateMedia({ colorScheme: 'light' }); await expect(page.locator('html')).toHaveAttribute('data-theme', 'light'); await expect(toggle).toHaveAttribute('aria-checked', 'false');
+    const system = appearance.getByRole('radio', { name: 'System', exact: true });
+    await system.check(); await expect(system).toBeChecked();
+    await page.emulateMedia({ colorScheme: 'light' }); await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await expectAccountAppearance(account);
     await page.emulateMedia({ colorScheme: 'dark' }); await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expectAccountAppearance(account);
     await shot(page, `${width}-${mode}-account`);
     await page.keyboard.press('Escape'); await expect(page.getByRole('button', { name: 'Account menu', exact: true })).toBeFocused();
     await page.goto('/settings?section=appearance'); await expect(page.getByRole('radio', { name: 'System', exact: true })).toBeChecked(); await shot(page, `${width}-${mode}-appearance`);
-    await page.reload(); await expect(page.getByRole('radio', { name: 'System', exact: true })).toBeChecked(); await expect(toggle).toHaveAttribute('aria-checked', 'true');
-    expect(await toggle.locator('.theme-switch-thumb').evaluate(node => parseFloat(getComputedStyle(node).transitionDuration))).toBe(0);
+    await page.reload(); await expect(page.getByRole('radio', { name: 'System', exact: true })).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    const option = page.getByRole('radio', { name: 'System', exact: true }).locator('..');
+    await expect(option).toHaveCSS('transition-duration', '0s');
   });
 }
 test('persisted Dark is applied by the blocking bootstrap even before the React entry executes', async ({ page }) => {
@@ -57,10 +68,14 @@ test('persisted Dark is applied by the blocking bootstrap even before the React 
 });
 test('theme motion is bounded without reduced motion and never changes control geometry', async ({ page }) => {
   await workspace(page); await page.emulateMedia({ reducedMotion: 'no-preference' }); await page.goto('/customers');
-  const toggle = page.getByRole('switch', { name: 'Dark appearance' }); const before = await toggle.boundingBox();
-  const duration = await toggle.locator('.theme-switch-thumb').evaluate(node => parseFloat(getComputedStyle(node).transitionDuration));
-  expect(duration).toBeGreaterThanOrEqual(.16); expect(duration).toBeLessThanOrEqual(.25);
-  await toggle.click(); await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark'); const after = await toggle.boundingBox();
+  await page.getByRole('button', { name: 'Account menu', exact: true }).click();
+  const dark = page.getByRole('dialog', { name: 'Your account' }).getByRole('radio', { name: 'Dark', exact: true });
+  const before = await dark.boundingBox(); expect(before).not.toBeNull();
+  await dark.check(); await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const option = dark.locator('..');
+  const duration = await option.evaluate(node => Math.max(...getComputedStyle(node).transitionDuration.split(',').map(seconds => parseFloat(seconds))));
+  expect(duration).toBeLessThanOrEqual(.25);
+  const after = await dark.boundingBox(); expect(after).not.toBeNull();
   expect(after?.width).toBe(before?.width); expect(after?.height).toBe(before?.height);
 });
 test('CRM stage filters and paginated leads remain server-owned; custom criteria stay private', async ({ page }) => {

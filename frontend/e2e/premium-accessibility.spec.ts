@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator } from '@playwright/test';
 import { workspace } from './fixtures';
 
@@ -30,7 +31,16 @@ async function expectReadableText(elements: Locator, minimumCount: number) {
   for (const { text, ratio } of measurements) expect(ratio, `Contrast for ${text}`).toBeGreaterThanOrEqual(4.5);
 }
 for (const mode of ['light', 'dark', 'system'] as const) test(`overview scoped accessibility ${mode}`, async ({ page }) => {
-  await workspace(page);
+  const fixture = await workspace(page);
+  const current = fixture.session.memberships[0];
+  const anotherBranch = { id: randomUUID(), name: 'Second branch', code: 'second' };
+  current.branchIds.push(anotherBranch.id);
+  current.branches.push(anotherBranch);
+  const anotherOrg = randomUUID(), orgBranch = { id: randomUUID(), name: 'Main', code: 'main' };
+  fixture.session.memberships.push({
+    id: randomUUID(), organizationId: anotherOrg, tenantId: anotherOrg, orgName: 'Second workspace',
+    role: current.role, branchIds: [orgBranch.id], branches: [orgBranch],
+  });
   await page.route('http://127.0.0.1:5009/api/analytics/dashboard', route => route.fulfill({ json: { data: {
     widgets: [{ key: 'customers', label: 'Active customers', value: '0', description: 'Organization-wide existing scope', path: '/customers' }],
     layout: { order: [], hidden: [], version: 0 }, timezone: 'Asia/Kolkata', businessDate: '2026-10-13',
@@ -39,13 +49,18 @@ for (const mode of ['light', 'dark', 'system'] as const) test(`overview scoped a
   await page.addInitScript(theme => localStorage.setItem('ekavio-ui-preferences', JSON.stringify({ mode: theme, primaryColor: '#4F46E5' })), mode);
   await page.goto('/dashboard'); await expect(page.getByRole('heading', { name: 'Active customers', exact: true })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', mode === 'system' ? 'dark' : mode);
-  await expectReadableText(page.locator('.stat-heading h2,.stat-value,.stat-card>.muted,.stat-link'), 3);
+  const metric = page.getByRole('region', { name: 'Workspace metrics' }).getByRole('link', { name: /Active customers/ });
+  await expect(metric).toBeVisible();
+  const metricText = metric.locator('h2, strong, span');
+  await expectReadableText(metricText, 3);
+  await expect(page.getByRole('combobox', { name: 'Active workspace' })).toBeEnabled();
+  await expect(page.getByRole('combobox', { name: 'Active branch' })).toBeEnabled();
   for (const control of await page.locator('.mobile-nav a,.mobile-nav button,.context-control select,.page-actions button,.page-actions a').all()) {
     await expect(control).toHaveAccessibleName(/\S/); const box = await control.boundingBox(); expect(box!.height).toBeGreaterThanOrEqual(44);
   }
   await page.keyboard.press('Tab'); await expect(page.getByRole('link', { name: 'Skip to workspace content' })).toBeFocused();
   await page.keyboard.press('Enter'); await expect(page.getByRole('main')).toBeFocused();
-  expect(await page.locator('.stat-card').evaluate(node => parseFloat(getComputedStyle(node).transitionDuration))).toBeLessThanOrEqual(.001);
+  await expect(metric).toHaveCSS('transition-duration', '0s');
   const directory = page.locator('.dashboard-directory'), headings = directory.locator('.discovery-group h3');
   expect(await headings.count()).toBeGreaterThan(0);
   await expect(directory).not.toHaveAttribute('open');
@@ -65,7 +80,7 @@ for (const mode of ['light', 'dark', 'system'] as const) test(`overview scoped a
   if (mode === 'system') {
     await page.emulateMedia({ colorScheme: 'light' });
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await expectReadableText(page.locator('.stat-heading h2,.stat-value,.stat-card>.muted,.stat-link'), 3);
+    await expectReadableText(metricText, 3);
     await expectReadableText(headings, await headings.count());
   }
   await summary.focus(); await page.keyboard.press('Enter');

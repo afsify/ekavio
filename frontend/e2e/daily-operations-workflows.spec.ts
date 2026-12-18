@@ -78,7 +78,8 @@ test('Appointment review carries the branch-local time, and check-in resists dup
     (button as HTMLButtonElement).click();
     (button as HTMLButtonElement).click();
   });
-  await expect(page.getByText('Checked in', { exact: true })).toBeVisible();
+  const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: fixture.customer.name, exact: true }) });
+  await expect(card.getByText('Checked in', { exact: true })).toBeVisible();
   expect({ commands, checkIns }).toEqual({ commands: 1, checkIns: 1 });
 });
 
