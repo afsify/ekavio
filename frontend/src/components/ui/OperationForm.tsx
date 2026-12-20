@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AdvancedModal } from './AdvancedModal';
 import { getErrorMessage, isMutationRecoveryError } from '../../api/errors';
 
-interface Props { open: boolean; title: string; children: ReactNode; review: ReactNode; valid: boolean; busy: boolean; dirty: boolean; error?: unknown; retryAdvice?: string; reviewLabel?: string; confirmLabel: string; onConfirm: () => void; onClose: () => void }
+interface Props { open: boolean; title: string; children: ReactNode; review: ReactNode; valid: boolean; busy: boolean; dirty: boolean; error?: unknown; errorMessage?: string; retryAdvice?: string; reviewLabel?: string; confirmLabel: string; onConfirm: () => void; onClose: () => void }
 /** One dialog, including discard/review states; no nested traps or mobile nav overlap. */
 export function OperationForm(props: Props) { return props.open ? <OpenOperationForm {...props} /> : null; }
-function OpenOperationForm({ title, children, review, valid, busy, dirty, error, retryAdvice = 'Retry keeps the original command key and values.', reviewLabel = 'Review', confirmLabel, onConfirm, onClose }: Props) {
+function OpenOperationForm({ title, children, review, valid, busy, dirty, error, errorMessage, retryAdvice = 'Retry keeps the original command key and values.', reviewLabel = 'Review', confirmLabel, onConfirm, onClose }: Props) {
   const [stage, setStage] = useState<'edit' | 'review' | 'discard'>('edit');
   const content = useRef<HTMLDivElement>(null);
   const submitted = useRef(false);
@@ -52,7 +52,7 @@ function OpenOperationForm({ title, children, review, valid, busy, dirty, error,
               {review}
             </> : children}
             {Boolean(error) && <p role="alert" className="error-text">
-              {getErrorMessage(error, 'The command could not be completed. Check authoritative records if the outcome is uncertain.')} {!requiresVerification && retryAdvice}
+              {errorMessage ?? getErrorMessage(error, 'The command could not be completed. Check authoritative records if the outcome is uncertain.')} {!requiresVerification && retryAdvice}
             </p>}
           </div>}
       </div>

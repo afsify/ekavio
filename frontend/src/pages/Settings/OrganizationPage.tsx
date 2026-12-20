@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { useOrganizationData } from '../../hooks/useOrganizationData';
 import { client } from '../../api/client';
-import { getErrorMessage } from '../../api/errors';
+import { getErrorMessage, isMutationRecoveryError } from '../../api/errors';
 import { useAppStore } from '../../store/useAppStore';
 import { Input } from '../../components/ui/Input';
 import { OperationForm } from '../../components/ui/OperationForm';
@@ -21,6 +22,44 @@ export interface RoleData {catalogue:Catalogue[];system:{name:string;permissions
 
 const validTimezone=(value:string)=>{try{new Intl.DateTimeFormat('en',{timeZone:value});return Boolean(value.trim());}catch{return false;}};
 const validWebsite=(value:string)=>{if(!value)return true;try{return ['https:','http:'].includes(new URL(value).protocol);}catch{return false;}};
+const uncertainSaveMessage = 'We couldn’t confirm whether this change was saved. Reload the workspace and check the record before trying again.';
+const knownSaveConflicts = new Set([
+  'Branch code already exists in this organization',
+  'The last active branch cannot be deactivated',
+  'Reassign staff before deactivating their last usable branch',
+  'Organization staff capacity is not available',
+  'Organization staff capacity exceeded',
+  'Role name already exists',
+  'You cannot edit your own effective role',
+  'Reassign memberships and revoke pending invitations before archiving',
+]);
+
+function describeSaveError(error: unknown, versionConflictMessage?: string) {
+  if (isMutationRecoveryError(error)) {
+    return 'We couldn’t confirm whether this change was saved. If prompted, sign in again, then reload and check the record before trying again.';
+  }
+  if (uncertainWrite(error)) return uncertainSaveMessage;
+
+  const response = isAxiosError<{ message?: unknown }>(error) ? error.response : undefined;
+  const message = response?.data?.message;
+  switch (response?.status) {
+    case 400:
+      return message === 'Choose a valid IANA timezone' ? message : 'Some details are invalid. Check the form and try again.';
+    case 401:
+      return 'Sign in again to change this workspace.';
+    case 403:
+      return 'You don’t have permission to make this change.';
+    case 404:
+      return 'This record is no longer available in this workspace.';
+    case 409:
+      if (versionConflictMessage && message === versionConflictMessage) return message;
+      if (typeof message === 'string' && knownSaveConflicts.has(message)) return message;
+      return 'This change conflicts with the current workspace state.';
+    default:
+      return 'This change could not be saved.';
+  }
+}
+
 type Section = 'overview'|'branches'|'roles'|'audit'|'platform';
 export default function OrganizationPage({section='overview'}:{section?:Section}) {
   const scope=useOperationalScope();
@@ -41,13 +80,15 @@ function OrganizationWorkspace({section}:{section:Section}) {
   const [branch,setBranch]=useState<Partial<Branch>|null>(null); const [role,setRole]=useState<Partial<Role>|null>(null); const [editing,setEditing]=useState<Profile|null>(null);
   const [roleBaseline,setRoleBaseline]=useState<Role|null>(null);
   const cache=useQueryClient();
-  const save=useMutation({mutationFn:async()=>{
+  const save=useMutation({retry:false,mutationFn:async()=>{
     if(branch) {const body={name:branch.name,code:branch.code,timezone:branch.timezone,status:branch.status,...(branch.id?{version:branch.version}:{})};return branch.id?client.patch('/branches/'+branch.id,body):client.post('/branches',body);}
     if(role) {const body={name:role.name,description:role.description,permissions:role.permissions,...(role.id?{version:role.version,status:role.status}:{})};return role.id?client.patch('/roles/'+role.id,body):client.post('/roles',body);}
     if(editing) return client.put('/organization',{name:editing.name,type:editing.type,businessCategory:editing.business_category??'',description:editing.description??'',contactEmail:editing.contact_email??'',contactPhone:editing.contact_phone??'',address:editing.address??'',website:editing.website??''});
   },onSuccess:async()=>{await cache.invalidateQueries({queryKey:['organization-admin']});setBranch(null);setRole(null);setEditing(null);toast.success('Changes saved');}});
   const original=branch?.id?branches.data?.find(b=>b.id===branch.id):role?.id?roleBaseline:editing?profile.data:null;
   const draft=branch??role??editing;
+  const versionConflictMessage = branch?.id ? 'Branch changed; reload before saving' : role?.id ? 'Role changed; reload before saving' : undefined;
+  const saveErrorMessage = describeSaveError(save.error, versionConflictMessage);
   const dirty=original?JSON.stringify(original)!==JSON.stringify(draft):Boolean(branch?.name||branch?.code||role?.name||role?.description||role?.permissions?.length);
   const valid=Boolean(branch?branch.name?.trim()&&branch.code&&/^[a-z0-9_-]+$/.test(branch.code)&&validTimezone(branch.timezone??''):role?role.name?.trim()&&dirty&&(role.permissions??[]).every(key=>grants.includes(key)):editing?editing.name.trim()&&editing.type.trim()&&optionalEmailValid(editing.contact_email??'')&&validWebsite(editing.website??''):false)&&!uncertainWrite(save.error);
   const review=<section className="panel page-stack"><h3>{branch?'Review branch configuration':role?'Review replacement role':'Review operating profile'}</h3><p>{branch?`${branch.name} · ${branch.code} · ${branch.timezone} · ${branch.status}`:role?`${role.name} · ${role.status} · ${role.permissions?.length??0} permissions`:editing?.name}</p>{branch&&<p>Organization branch record. Deactivation retains history and may remove branch access. The last active branch and members without another usable assignment remain protected by the server.</p>}{role&&<><p>Custom permissions replace, never supplement, the system role. No subscription module or platform-operator privilege is granted. Assigned roles cannot be archived.</p><RolePermissionReview catalogue={roles.data?.catalogue??[]} original={roleBaseline?.permissions??[]} selected={role.permissions??[]}/></>}{editing&&<dl className="detail-facts">{(['type','business_category','description','contact_email','contact_phone','address','website'] as const).map(k=><div key={k}><dt>{k.replaceAll('_',' ')}</dt><dd>{editing[k]||'Not supplied'}</dd></div>)}</dl>}<p>Changes apply only to this organization; global identity and frozen commercial terms are unchanged.</p></section>;
@@ -72,9 +113,9 @@ function OrganizationWorkspace({section}:{section:Section}) {
     {section==='audit'&&<><section className="panel catalogue-grid"><Input label="From" type="datetime-local" value={from} onChange={e=>{setFrom(e.target.value);setPage(1);}}/><Input label="To" type="datetime-local" value={to} onChange={e=>{setTo(e.target.value);setPage(1);}}/><Input label="Action" value={action} onChange={e=>{setAction(e.target.value);setPage(1);}}/><Input label="Category" value={category} onChange={e=>{setCategory(e.target.value);setPage(1);}}/>{actors.data&&<label>Actor<select className="w-full rounded-lg border p-3" value={actor} onChange={e=>{setActor(e.target.value);setPage(1);}}><option value="">All actors</option>{actors.data.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>}</section><section className="panel page-stack">{events.data?.length===0&&<p>No matching audit events.</p>}{events.data?.map(e=><article key={e.id}><strong>{e.action.replaceAll('.',' · ')}</strong><p className="muted">{e.actor} · {new Date(e.occurred_at).toLocaleString()}</p></article>)}</section></>}
     {section==='platform'&&<><div className="record-actions"><Link className="quiet-button" to="/commercial/requests">Commercial Intake</Link><Link className="quiet-button" to="/commercial/renewals">Renewals</Link><Link className="quiet-button" to="/corporate">Corporate HQ</Link></div><div className="catalogue-grid">{directory.data?.length===0&&<p>No matching organizations.</p>}{directory.data?.map(o=><article className="panel record-card" key={o.id}><h2>{o.name}</h2><p>{o.type} · {o.plan??'No plan'}</p><p>{o.subscription_status??'No subscription'}</p><p>Enabled modules: {o.modules?.join(', ')||'None'}</p><p className="muted">Period ends: {o.current_period_ends_at?new Date(o.current_period_ends_at).toLocaleString():'Not specified'}</p><p className="muted">{o.active_staff} active members · {o.active_branches} active branches</p></article>)}</div></>}
     {(section==='audit'||section==='platform')&&<div className="record-actions"><button className="quiet-button" disabled={page===1} onClick={()=>setPage(p=>p-1)}>Previous</button><span>Page {page}</span><button className="quiet-button" disabled={(section==='audit'?events.data:directory.data)?.length!==50} onClick={()=>setPage(p=>p+1)}>Next</button></div>}
-    {uncertainWrite(save.error)&&!draft&&<p role="alert">Outcome uncertain. Check the authoritative directory/profile before another command. <button className="quiet-button" onClick={()=>window.location.reload()}>Reload authoritative workspace</button></p>}
+    {uncertainWrite(save.error)&&!draft&&<p role="alert">{saveErrorMessage} <button className="quiet-button" onClick={()=>window.location.reload()}>Reload authoritative workspace</button></p>}
     {section==='branches'&&!grants.includes('branches.manage')&&<p className="muted">Read-only branch configuration. Management requires separate server authority.</p>}
-    <OperationForm open={Boolean(draft)} onClose={()=>{setBranch(null);setRole(null);setEditing(null);}} title={branch?'Branch details':role?'Role editor':'Business profile'} dirty={dirty} valid={valid} busy={save.isPending} error={save.error} retryAdvice="Version conflicts require reloading. An uncertain outcome must be checked against authoritative records before a new command." review={review} confirmLabel="Save changes" onConfirm={()=>save.mutate()}><div className="page-stack">
+    <OperationForm open={Boolean(draft)} onClose={()=>{setBranch(null);setRole(null);setEditing(null);}} title={branch?'Branch details':role?'Role editor':'Business profile'} dirty={dirty} valid={valid} busy={save.isPending} error={save.error} errorMessage={saveErrorMessage} retryAdvice="" review={review} confirmLabel="Save changes" onConfirm={()=>save.mutate()}><div className="page-stack">
       {branch&&<><Input maxLength={200} label="Branch name" value={branch.name??''} onChange={e=>setBranch({...branch,name:e.target.value})}/><Input maxLength={64} label="Branch code" value={branch.code??''} onChange={e=>setBranch({...branch,code:e.target.value})}/><Input maxLength={100} label="IANA timezone" value={branch.timezone??''} onChange={e=>setBranch({...branch,timezone:e.target.value})}/><label className="flex gap-2"><input type="checkbox" checked={branch.status==='active'} onChange={e=>setBranch({...branch,status:e.target.checked?'active':'inactive'})}/>Active branch</label></>}
       {role&&<><Input maxLength={100} label="Role name" value={role.name??''} onChange={e=>setRole({...role,name:e.target.value})}/><Input maxLength={500} label="Role description" value={role.description??''} onChange={e=>setRole({...role,description:e.target.value})}/>{role.id&&<label className="flex gap-2"><input type="checkbox" checked={role.status==='archived'} onChange={e=>setRole({...role,status:e.target.checked?'archived':'active'})}/>Archive role</label>}<RolePermissions catalogue={roles.data?.catalogue??[]} original={roleBaseline?.permissions??[]} selected={role.permissions??[]} grants={grants} onChange={permissions=>setRole({...role,permissions})}/></>}
       {editing&&([['name','Organization name'],['type','Business type'],['business_category','Business category'],['description','Description'],['contact_email','Contact email'],['contact_phone','Contact phone'],['address','Business address'],['website','Website']] as const).map(([key,label])=><Input key={key} maxLength={{name:200,type:100,business_category:100,description:1000,contact_email:254,contact_phone:32,address:500,website:254}[key]} label={label} value={editing[key]??''} onChange={e=>setEditing({...editing,[key]:e.target.value})}/>)}
