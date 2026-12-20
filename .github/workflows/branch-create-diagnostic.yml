@@ -1,0 +1,94 @@
+name: One-off branch creation diagnostic
+
+on:
+  push:
+    branches: [codex/branch-create-diagnostic-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    if: github.repository == 'afsify/ekavio' && github.event.repository.private == false && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out the exact diagnostic candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify candidate and workflow separation
+        run: |
+          candidate=df03b542f4eebb6eb7bc402166fc6e6435885bcc
+          test "$(git rev-parse HEAD^)" = "$candidate"
+          test "$(git diff --name-only "$candidate" HEAD)" = .github/workflows/branch-create-diagnostic.yml
+          git checkout --detach "$candidate"
+          test "$(git rev-parse 'HEAD^{tree}')" = 931023ab8c1a466ad7b632e7c217e470e6517bca
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '20.20.2'
+          package-manager-cache: false
+      - name: Stage locked dependencies and the pinned PostgreSQL image
+        working-directory: backend
+        env:
+          PG_IMAGE: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+        run: |
+          npm ci --no-audit --no-fund
+          docker pull "$PG_IMAGE"
+      - name: Run and clean up the loopback-only diagnostic
+        working-directory: backend
+        env:
+          PG_IMAGE: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+        run: |
+          set -euo pipefail
+          container=''
+          cleanup() {
+            local status=$?
+            if [[ -n "$container" ]]; then
+              if docker rm --force --volumes "$container" >/dev/null 2>&1; then
+                echo 'Owned PostgreSQL cleanup PASS'
+              else
+                echo 'Owned PostgreSQL cleanup FAIL'
+                if [[ "$status" == 0 ]]; then status=1; fi
+              fi
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          container=$(docker create --network none --memory 768m --cpus 2 \
+            --tmpfs /var/lib/postgresql:rw,size=512m \
+            -e POSTGRES_USER=fixture -e POSTGRES_PASSWORD=fixture -e POSTGRES_DB=postgres \
+            "$PG_IMAGE" -c listen_addresses=127.0.0.1 -c cluster_name=ekavio_branch_create_test)
+          docker start "$container" >/dev/null
+          ready=false
+          for attempt in {1..30}; do
+            if docker exec "$container" pg_isready -q -h 127.0.0.1 -U fixture -d postgres; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$ready" != true ]]; then echo 'PostgreSQL startup FAIL'; exit 1; fi
+
+          pid=$(docker inspect --format '{{.State.Pid}}' "$container")
+          [[ "$pid" =~ ^[1-9][0-9]*$ ]]
+          sudo nsenter --target "$pid" --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin BRANCH_CREATE_TEST_URL=postgresql://fixture:fixture@127.0.0.1:5432/postgres \
+            bash -euo pipefail -c '
+              test "$(id -u)" != 0
+              test "$(ip -o link show | cut -d: -f2 | xargs)" = lo
+              test -z "$(ip -4 route show table main)"
+              test -z "$(ip -6 route show table main)"
+              echo "Loopback-only namespace PASS"
+              exec "$1" --import tsx --test --test-concurrency=1 tests/branchCreationDiagnostic.integration.ts
+            ' bash "$(command -v node)" 2>&1 |
+            awk '
+              /^Loopback-only namespace PASS$/ { print }
+              /^[[:space:]]*(not )?ok [0-9]+ - (branch creation and commit-boundary diagnostics on disposable PostgreSQL 18|valid active and inactive POSTs persist one branch, default stock location and audit event|duplicate code, invalid input and missing authority leave all three tables unchanged|audit constraint failure before commit rolls back branch and default stock|error after commit still returns a generic 500 with exactly one complete record|lost success response leaves one record and an authoritative read before any new command)$/ { print }
+              /^[[:space:]]*# \{"phase":"(before-commit","sqlstate":"23514","constraint":"branch_diagnostic_reject_audit|after-commit|response-lost-after-commit)"\}$/ { print }
+              /^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$/ { print }
+            '
