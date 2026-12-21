@@ -62,7 +62,7 @@ for (const width of [320, 360, 390, 430, 768, 1024, 1440, 1920]) for (const them
       expect(await dialog.evaluate(node => node.contains(document.activeElement))).toBe(true);
       await page.keyboard.press('Escape'); await expect(menu).toBeFocused();
     }
-    await page.goto('/login'); await expect(page.getByRole('heading', { name: 'Welcome Back' })).toBeVisible();
+    await page.goto('/login'); await expect(page.getByRole('heading', { level: 1, name: 'Sign in', exact: true })).toBeVisible();
     await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('autocomplete', 'current-password');
     await readableAccent(page, 'main a[href="/forgot-password"]');
     await capture(page, `${prefix}-login`);
@@ -86,7 +86,7 @@ for (const width of [320, 360, 390, 430, 768, 1024, 1440, 1920]) for (const them
 }
 test('account controls remain reachable with doubled text and keyboard navigation', async ({ page }) => {
   await publicFixture(page); await page.setViewportSize({ width: 390, height: 700 }); await page.goto('/login');
-  await expect(page.getByRole('heading', { name: 'Welcome Back' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in', exact: true })).toBeVisible();
   // Text-resize approximation, not a claim of physical device/browser zoom certification.
   await page.addStyleTag({ content: 'html { font-size: 200%; }' });
   await page.getByLabel('Phone or email').focus(); await page.keyboard.press('Tab');
