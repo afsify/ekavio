@@ -57,7 +57,13 @@ test('lost create response recovers same key exactly once and preserves unsaved 
   });
   await confirm(page); await expect(page.getByRole('alert')).toContainText('The server may have saved this command'); await expect(page.getByLabel('Task title', { exact: true })).toBeDisabled(); expect(commands).toHaveLength(1);
   await page.keyboard.press('Escape'); await expect(page.getByRole('heading', { name: 'Discard task draft?' })).toBeVisible(); await page.getByRole('button', { name: 'Keep editing' }).click();
-  await page.getByRole('button', { name: 'Retry identical command' }).click(); await expect(page.getByRole('heading', { name: 'Task information' })).toBeVisible(); expect(commands).toHaveLength(2); expect(commands[1]).toEqual(commands[0]);
+  const [retry] = await Promise.all([
+    page.waitForRequest(r => r.method() === 'POST' && r.url() === `${api}/api/tasks`),
+    page.getByRole('button', { name: 'Retry identical command', exact: true }).click(),
+  ]);
+  expect((await retry.response())?.ok()).toBe(true);
+  await expect(page.getByRole('dialog', { name: 'Task details', exact: true }).getByRole('heading', { name: 'Task information', exact: true })).toBeVisible();
+  expect(commands).toHaveLength(2); expect(commands[1]).toEqual(commands[0]);
   const result = await request.get(`${api}/api/tasks?scope=team&search=QA%20uncertain%20Task%20create`, { headers }); expect((await result.json()).data.total).toBe(1);
 });
 
