@@ -1,6 +1,6 @@
 import { describe,it,expect,vi,afterEach } from 'vitest';
-import { render,screen,fireEvent,cleanup,waitFor } from '@testing-library/react';
-import { QueryClient,QueryClientProvider } from '@tanstack/react-query';
+import { render,screen,fireEvent,cleanup,waitFor,act } from '@testing-library/react';
+import { QueryClient,QueryClientProvider,focusManager } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { arrangeWidgets,exactRupees,groupedCount,groupedRupees,notificationPath,saveCsv } from '../components/analytics/contracts';
 import { NotificationBell } from '../components/analytics/NotificationBell';
@@ -20,5 +20,33 @@ describe('analytics presentation contracts',()=>{
  it('deep links use a closed mapping, never arbitrary supplied URLs',()=>{expect(notificationPath('settings')).toBe('/settings');expect(notificationPath('https://evil.invalid')).toBeNull();});
  it('downloads server CSV and revokes the temporary object URL',()=>{vi.useFakeTimers();const create=vi.fn(()=> 'blob:test'),revoke=vi.fn(),click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});vi.stubGlobal('URL',class extends URL {static createObjectURL=create;static revokeObjectURL=revoke;});saveCsv(new Blob(['safe']),'customers');expect(click).toHaveBeenCalledOnce();vi.runAllTimers();expect(revoke).toHaveBeenCalledWith('blob:test');click.mockRestore();vi.unstubAllGlobals();vi.useRealTimers();});
  it('shows unread count, recent text and empty center link without exposing identifiers',async()=>{useAppStore.setState({user:{id:'qa',permissions:[]} as never,activeTenantId:'qa'});vi.mocked(client.get).mockResolvedValue({data:{data:{rows:[],unread:2,total:2,page:1,limit:25}}});wrap(<NotificationBell/>);await waitFor(()=>expect(screen.getByRole('button',{name:'Notifications, 2 unread'})).toBeTruthy());fireEvent.click(screen.getByRole('button',{name:'Notifications, 2 unread'}));expect(screen.getByText("You're all caught up.")).toBeTruthy();expect(screen.getByRole('link',{name:'View all'}).getAttribute('href')).toBe('/notifications');});
+ it('polls a closed bell less often and refreshes stale data when opened', async () => {
+  vi.useFakeTimers();
+  focusManager.setFocused(true);
+  try {
+   useAppStore.setState({user:{id:'qa',permissions:[]} as never,activeTenantId:'qa'});
+   vi.mocked(client.get).mockResolvedValue({data:{data:{rows:[],unread:2,total:2,page:1,limit:25}}});
+   wrap(<NotificationBell/>);
+   await act(() => vi.advanceTimersByTimeAsync(5));
+   expect(client.get).toHaveBeenCalledTimes(1);
+   await act(() => vi.advanceTimersByTimeAsync(90_000));
+   expect(client.get).toHaveBeenCalledTimes(1);
+   fireEvent.click(screen.getByRole('button',{name:'Notifications, 2 unread'}));
+   await act(() => vi.advanceTimersByTimeAsync(5));
+   expect(client.get).toHaveBeenCalledTimes(2);
+   expect(screen.getByRole('region',{name:'Recent notifications'})).toBeTruthy();
+   await act(() => vi.advanceTimersByTimeAsync(60_000));
+   expect(client.get).toHaveBeenCalledTimes(3);
+   fireEvent.click(screen.getByRole('button',{name:'Close notifications'}));
+   await act(() => vi.advanceTimersByTimeAsync(90_000));
+   expect(client.get).toHaveBeenCalledTimes(3);
+   await act(() => vi.advanceTimersByTimeAsync(31_000));
+   expect(client.get).toHaveBeenCalledTimes(4);
+  } finally {
+   cleanup();
+   focusManager.setFocused(undefined);
+   vi.useRealTimers();
+  }
+ });
  it('saves only narrow notification preference, never client-selected recipient',async()=>{vi.mocked(client.get).mockResolvedValue({data:{data:{organizationChanges:true}}});vi.mocked(client.put).mockResolvedValue({data:{}});wrap(<NotificationPreferences/>);const checkbox=await screen.findByRole('checkbox',{name:'Organization changes'});fireEvent.click(checkbox);await waitFor(()=>expect(client.put).toHaveBeenCalledWith('/notifications/preferences',{organizationChanges:false}));});
 });

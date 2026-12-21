@@ -1,4 +1,5 @@
 import axios, { type AxiosError } from 'axios';
+import { ApiCooldownError } from './rateLimit';
 
 interface ApiErrorBody {
   message?: unknown;
@@ -19,6 +20,10 @@ export function isMutationRecoveryError(error: unknown): error is MutationRecove
 }
 
 export const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (error instanceof ApiCooldownError) {
+    const seconds = Math.max(1, Math.ceil((error.retryAt - Date.now()) / 1000));
+    return 'Too many requests. Try again in about ' + seconds + ' seconds.';
+  }
   if (isMutationRecoveryError(error)) {
     return 'We couldn’t confirm whether this change was saved. If prompted, sign in again, then check the record before trying again.';
   }

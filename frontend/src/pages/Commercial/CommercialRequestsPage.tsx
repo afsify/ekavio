@@ -1,7 +1,8 @@
+import './Catalogue.css';
 import React, { useState } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import { BadgeIndianRupee, CheckCircle2, ClipboardList, Save, UserRound } from 'lucide-react';
+import { BadgeIndianRupee, CheckCircle2, ChevronDown, Save, UserRound } from 'lucide-react';
 import { client } from '../../api/client';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
@@ -29,6 +30,34 @@ const errorMessage = (error: unknown): string => {
   return 'The operation could not be completed.';
 };
 
+
+function Catalogue({ offers, loading }: { offers: OperatorPricing[] | undefined; loading: boolean }) {
+  if (loading) return <p role="status">Loading catalogue…</p>;
+  if (!offers) return null;
+  if (!offers.length) return <p>No offers in this catalogue.</p>;
+  return <div className="offer-index">
+    <div className="offer-columns" aria-hidden="true">
+      <span>Offer</span><span>Monthly</span><span>Annual</span><span>Order</span><span>Visibility</span>
+    </div>
+    {offers.map(offer => {
+      const price = offer.pricing;
+      const amount = (minor?: string | null) => price?.pricingMode === 'contact' ? 'Contact' : minor != null ? formatInrMinor(minor) : 'Not set';
+      const available = offer.status === 'active' && offer.available;
+      return <details key={offer.offerType + ':' + offer.key} open={offers.length === 1 ? true : undefined}>
+        <summary>
+          <span><b>{offer.name}</b><small>{offer.offerType === 'plan' ? 'Plan' : 'Add-on'}</small></span>
+          <span><small>Monthly price</small>{amount(price?.monthlyPriceMinor)}</span>
+          <span><small>Annual price</small>{amount(price?.yearlyPriceMinor)}</span>
+          <span><small>Order </small>{price?.displayOrder ?? '—'}</span>
+          <span className="offer-state" data-live={available && price?.published}>{!available ? 'Unavailable' : price?.published ? 'Published' : 'Unpublished'}</span>
+          <ChevronDown size={18} aria-hidden="true" />
+        </summary>
+        <PricingEditor offer={offer} />
+      </details>;
+    })}
+  </div>;
+}
+
 const PricingEditor: React.FC<{ offer: OperatorPricing }> = ({ offer }) => {
   const queryClient = useQueryClient();
   const [command,setCommand]=useState<CommercialCommand|null>(null);
@@ -52,11 +81,19 @@ const PricingEditor: React.FC<{ offer: OperatorPricing }> = ({ offer }) => {
     },
     onSuccess: async () => {setCommand(null);await queryClient.invalidateQueries({ queryKey: ['operator-public-pricing'] });},
   });
-  const invalidAmount = (value: string) => value !== '' && rupeesToPaise(value) === null;
-  const invalid = (pricingMode === 'fixed' && (invalidAmount(monthly) || invalidAmount(yearly)))
-    || !/^\d{1,5}$/.test(displayOrder)
-    || Number(displayOrder) > 10000
-    || (pricingMode === 'fixed' && published && !monthly && !yearly);
+  const amountError = (value: string) => pricingMode === 'fixed' && value !== '' && rupeesToPaise(value) === null
+    ? 'Enter a rupee amount with at most two decimal places.' : undefined;
+  const monthlyError = amountError(monthly);
+  const annualError = amountError(yearly);
+  const orderError = /^[0-9]{1,5}$/.test(displayOrder) && Number(displayOrder) <= 10000
+    ? undefined : 'Enter a whole number from 0 to 10,000.';
+  const missingPublishedPrice = pricingMode === 'fixed' && published && !monthly && !yearly;
+  const invalid = Boolean(monthlyError || annualError || orderError || missingPublishedPrice);
+  const wasPublished = offer.pricing?.published ?? false;
+  const publicationEffect = published
+    ? wasPublished ? 'Saving updates the public catalogue.' : 'Saving publishes this offer in the public catalogue.'
+    : wasPublished ? 'Saving removes this offer from the public catalogue.' : 'Saving keeps this offer unpublished.';
+  const reviewedPrice = (value: string) => value ? '₹' + value : 'Not set';
 
   return (
     <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)] p-5"><fieldset className="page-stack min-w-0" disabled={Boolean(command)||update.isPending||uncertainWrite(update.error)}>
@@ -66,40 +103,49 @@ const PricingEditor: React.FC<{ offer: OperatorPricing }> = ({ offer }) => {
           <h3 className="font-bold text-foreground">{offer.name}</h3>
           <TechnicalDetails values={{ 'Offer key': offer.key }} />
         </div>
-        <label className="flex items-center gap-2 text-sm text-foreground">
-          <input type="checkbox" checked={published} onChange={(event) => setPublished(event.target.checked)} />
-          Published
-        </label>
       </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <div className="pricing-fields grid gap-3 sm:grid-cols-2">
         <label className="field">Pricing mode<select value={pricingMode} onChange={(event) => setPricingMode(event.target.value as typeof pricingMode)}><option value="fixed">Fixed published price</option><option value="contact">Contact for pricing</option></select></label>
-        <Input label="Monthly price ₹" disabled={pricingMode === 'contact'} inputMode="decimal" value={monthly} onChange={(event) => setMonthly(event.target.value)} />
-        <Input label="Yearly price ₹" disabled={pricingMode === 'contact'} inputMode="decimal" value={yearly} onChange={(event) => setYearly(event.target.value)} />
-        <Input label="Display order" inputMode="numeric" value={displayOrder} onChange={(event) => setDisplayOrder(event.target.value)} />
+        <Input label="Monthly price ₹" error={monthlyError} disabled={pricingMode === 'contact'} inputMode="decimal" value={monthly} onChange={(event) => setMonthly(event.target.value)} />
+        <Input label="Annual price ₹" error={annualError} disabled={pricingMode === 'contact'} inputMode="decimal" value={yearly} onChange={(event) => setYearly(event.target.value)} />
+        <Input label="Display order" error={orderError} inputMode="numeric" value={displayOrder} onChange={(event) => setDisplayOrder(event.target.value)} />
         <Input label="Marketing label" maxLength={80} value={marketingLabel} onChange={(event) => setMarketingLabel(event.target.value)} />
       </div>
-      {invalid && <p className="mt-3 text-xs text-[var(--error)]">Enter rupees with up to two decimal places; published pricing needs at least one amount.</p>}
+
       {update.isError && <p className="mt-3 text-xs text-[var(--error)]">{errorMessage(update.error)}</p>}
-      <Button
+
+      <div className="pricing-actions">
+        <div className="pricing-publication">
+          <label>
+            <input type="checkbox" checked={published} onChange={event => setPublished(event.target.checked)} />
+            Publish offer
+          </label>
+          <p className="muted">Current status: {wasPublished ? 'Published' : 'Unpublished'}</p>
+          <p className="pricing-effect" role="status">{publicationEffect}</p>
+          {missingPublishedPrice && <p role="alert" className="text-[var(--error)]">Set a monthly or annual price before publishing fixed pricing.</p>}
+        </div>
+        <Button
         size="sm"
-        className="mt-4 w-full"
+        className="pricing-save"
         disabled={invalid || !offer.available || offer.status !== 'active'}
         isLoading={update.isPending}
-        onClick={() => {update.reset();setCommand({title:'Save pricing',submit:()=>update.mutate(),facts:<><h3>{offer.name}</h3><p>{pricingMode==='contact'?'Contact for pricing — no fabricated amount':`Monthly ₹${monthly||'Not published'} · Yearly ₹${yearly||'Not published'}`} · {published?'Publicly published':'Unpublished'}</p><p>Order: {displayOrder} · Label: {marketingLabel||'None'}</p><p>Only future public catalogue pricing changes. Historical accepted requests and finalized agreements remain frozen.</p></>});}}
+        onClick={() => {update.reset();setCommand({title:'Save pricing',submit:()=>update.mutate(),facts:<><h3>{offer.name}</h3><p>{pricingMode==='contact'?'Contact for pricing — no fabricated amount':`Monthly ${reviewedPrice(monthly)} · Annual ${reviewedPrice(yearly)}`} · {publicationEffect}</p><p>Order: {displayOrder} · Label: {marketingLabel||'None'}</p><p>Only future public catalogue pricing changes. Historical accepted requests and finalized agreements remain frozen.</p></>});}}
       >
         <Save className="h-4 w-4" /> Save pricing
-      </Button>
-      <details className="mt-4"><summary>Public card preview</summary><p className="muted text-xs">Draft preview only. Unpublished offers stay hidden publicly.</p>{(['monthly', 'yearly'] as const).map((cycle) => <OfferCard key={cycle} cycle={cycle} offer={{ offerType: offer.offerType, key: offer.key, name: offer.name, description: offer.description ?? '', available: true, category: offer.category ?? '', moduleKeys: offer.moduleKeys ?? [], capabilities: offer.capabilities ?? [], marketingLabel: marketingLabel || null, pricing: { currency: 'INR', pricingMode, monthlyPriceMinor: pricingMode === 'contact' ? null : monthly ? rupeesToPaise(monthly) : null, yearlyPriceMinor: pricingMode === 'contact' ? null : yearly ? rupeesToPaise(yearly) : null, billingCycles: ['monthly', 'yearly'] } }} />)}</details>
+
+        </Button>
+      </div>
+      <details className="pricing-preview"><summary>Preview pricing cards</summary><p className="muted text-xs">Preview of these edits. {published ? 'The public catalogue changes after confirmation.' : 'Unpublished offers are hidden from the public catalogue.'}</p>{(['monthly', 'yearly'] as const).map((cycle) => <OfferCard key={cycle} cycle={cycle} offer={{ offerType: offer.offerType, key: offer.key, name: offer.name, description: offer.description ?? '', available: true, category: offer.category ?? '', moduleKeys: offer.moduleKeys ?? [], capabilities: offer.capabilities ?? [], marketingLabel: marketingLabel || null, pricing: { currency: 'INR', pricingMode, monthlyPriceMinor: pricingMode === 'contact' ? null : monthly ? rupeesToPaise(monthly) : null, yearlyPriceMinor: pricingMode === 'contact' ? null : yearly ? rupeesToPaise(yearly) : null, billingCycles: ['monthly', 'yearly'] } }} />)}</details>
     </fieldset><CommercialReview command={command} busy={update.isPending} error={update.error} close={()=>setCommand(null)}/>{uncertainWrite(update.error)&&<p role="alert">Outcome uncertain. Reload pricing and compare persisted terms before another update.</p>}</div>
   );
 };
 
 const statusStyle: Record<AccessRequestStatus, string> = {
-  pending: 'bg-amber-500/15 text-amber-300',
-  contacted: 'bg-sky-500/15 text-sky-300',
-  approved: 'bg-emerald-500/15 text-emerald-300',
-  rejected: 'bg-rose-500/15 text-[var(--error)]',
-  activated: 'bg-indigo-500/15 text-indigo-300',
+  pending: 'status-warning',
+  contacted: 'status-info',
+  approved: 'status-success',
+  rejected: 'status-danger',
+  activated: 'status-info',
 };
 
 const CommercialRequestsPage: React.FC = () => {const scope=useOperationalScope();return <RequestsWorkspace key={JSON.stringify(scope)}/>;};
@@ -167,15 +213,11 @@ const RequestsWorkspace: React.FC = () => {
 
   return (
     <div className="page-stack commercial-workspace min-w-0"><fieldset className="page-stack min-w-0" disabled={Boolean(command)||pendingCommands>0||uncertainWrite(updateRequest.error)}>
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-xl">
-        <div className="flex items-center gap-3">
-          <div className="rounded-xl bg-indigo-500/20 p-3 text-indigo-300"><ClipboardList className="h-7 w-7" /></div>
-          <div>
-            <h1 className="text-2xl font-bold text-foreground">Commercial Intake</h1>
-            <p className="text-sm muted">Platform-operator pricing and public access-request review</p>
-          </div>
-        </div>
-      </div>
+
+      <header className="page-heading">
+        <div><h1>Commercial Intake</h1><p className="muted">Platform pricing and access requests</p></div>
+        <a className="quiet-button" href="#intake-requests">Review requests</a>
+      </header>
 
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
         <div className="mb-5 flex items-center gap-2">
@@ -186,15 +228,13 @@ const RequestsWorkspace: React.FC = () => {
           </div>
         </div>
         {pricingQuery.isError && <p className="text-[var(--error)]">{errorMessage(pricingQuery.error)}</p>}
-        <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-          {(pricingQuery.data ?? []).map((offer) => <PricingEditor key={`${offer.offerType}:${offer.key}`} offer={offer} />)}
-        </div>
+        <Catalogue offers={pricingQuery.data} loading={pricingQuery.isPending} />
       </section>
 
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-bold text-foreground">Access requests</h2>
+            <h2 id="intake-requests" tabIndex={-1} className="text-lg font-bold text-foreground">Access requests</h2>
             <p className="text-sm muted">{requestsQuery.data?.pagination.total ?? 0} matching requests</p>
           </div>
           <select

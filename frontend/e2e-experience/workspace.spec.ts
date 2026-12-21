@@ -38,7 +38,8 @@ for (const width of [320, 768, 1440]) for (const mode of ['light', 'dark', 'syst
     await expect(page.getByRole('main').getByRole('alert')).toHaveCount(0);
     // Every visible editable field must have an accessible name. Ordinary
     // domain controls keep their existing semantics; no forced UI rewrite.
-    for (const control of await page.locator('main input:not([type=hidden]), main select, main textarea').all()) {
+    // Filter before indexing so a loaded, collapsed panel cannot replace a visible control.
+    for (const control of await page.locator('main input:not([type=hidden]), main select, main textarea').filter({ visible: true }).all()) {
       if (await control.isVisible()) await expect(control).toHaveAccessibleName(/\S/);
     }
   }

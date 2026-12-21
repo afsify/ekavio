@@ -17,9 +17,9 @@ const inventory: PublicCommercialOffer = { ...offer, offerType: 'add_on', key: '
 const queue = { ...inventory, key: 'module-queue', name: 'Queue', moduleKeys: ['queue'] };
 const wrap = (node: React.ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>);
 it('one shared original mark and EkaVio wordmark', () => { const view = render(<BrandLockup />); expect(view.container.textContent).toBe('EkaVio'); expect(view.container.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 40 40'); });
-it('fixed monthly and truthful yearly saving', () => { render(<OfferCard offer={offer} cycle="yearly" onSelect={vi.fn()} />); expect(screen.getByText('Save ₹200.00 yearly vs 12 monthly payments')).toBeTruthy(); expect(screen.getByRole('button', { name: 'Select Core package' })).toBeTruthy(); });
+it('fixed monthly and truthful yearly saving', () => { render(<OfferCard offer={offer} cycle="yearly" onSelect={vi.fn()} />); expect(screen.getByText('Save ₹200.00 annually compared with 12 monthly payments')).toBeTruthy(); expect(screen.getByRole('button', { name: 'Select Core package' })).toBeTruthy(); });
 it('contact pricing selectable without fake zero', () => { render(<OfferCard offer={inventory} cycle="monthly" onSelect={vi.fn()} />); expect(screen.getByText('Contact for pricing')).toBeTruthy(); expect(screen.getByRole('button', { name: 'Select Inventory' })).toHaveProperty('disabled', false); expect(screen.queryByText('₹0.00')).toBeNull(); });
-it('missing fixed cycle is unavailable, not inferred contact mode', () => { render(<OfferCard offer={{ ...offer, pricing: { ...offer.pricing!, yearlyPriceMinor: null } }} cycle="yearly" onSelect={vi.fn()} />); expect(screen.getByRole('button')).toHaveProperty('disabled', true); expect(screen.getByText('Cycle unavailable')).toBeTruthy(); });
+it('missing fixed cycle is unavailable, not inferred contact mode', () => { render(<OfferCard offer={{ ...offer, pricing: { ...offer.pricing!, yearlyPriceMinor: null } }} cycle="yearly" onSelect={vi.fn()} />); expect(screen.getByRole('button')).toHaveProperty('disabled', true); expect(screen.getByText('Price unavailable for this cycle')).toBeTruthy(); });
 it('included module disabled with human package label', () => { render(<OfferCard offer={queue} cycle="monthly" included={offer.name} onSelect={vi.fn()} />); expect(screen.getByRole('button', { name: 'Included in Core package' })).toHaveProperty('disabled', true); expect(includedInPlan(offer, queue)).toBe(true); expect(includedInPlan(offer, inventory)).toBe(false); });
 describe('exact annual savings', () => {
   it.each([['100','1200',null],['100','1201',null],['9999999999999','9999999999999','109999999999989']])('calculates without floating-point shortcuts', (monthly, yearly, expected) => expect(annualSaving({ ...offer.pricing!, monthlyPriceMinor: monthly, yearlyPriceMinor: yearly })).toBe(expected));
@@ -36,6 +36,20 @@ it('public navigation, preference and focus-managed mobile drawer', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 });
 it('sensitive routes noindex, token-free canonical and meaningful title', () => { expect(metadataForPath('/onboarding').robots).toBe('noindex,nofollow'); expect(metadataForPath('/privacy').canonical).toBe('https://ekavio.afsify.com/privacy'); const robots = document.createElement('meta'); robots.name = 'robots'; document.head.append(robots); wrap(<PageMetadata />); expect(document.title).toContain('EkaVio'); expect(robots.content).toBe('index,follow'); robots.remove(); });
+it('explains a successfully loaded empty staging catalogue without offering an invalid form', async () => {
+  const get = vi.spyOn(publicClient, 'get').mockResolvedValue({ data: { data: { plans: [], addOns: [] } } });
+  const post = vi.spyOn(publicClient, 'post');
+  try {
+    wrap(<PricingSection />);
+    expect((await screen.findByText(/Staging access requests are currently paused/)).getAttribute('role')).toBe('status');
+    expect(screen.getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe('/login');
+    expect(screen.queryByRole('button', { name: 'Continue to business details' })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  } finally {
+    get.mockRestore();
+    post.mockRestore();
+  }
+});
 it('wizard keeps plan with contact add-on, reviews normalized phone and human-only receipt', async () => {
   vi.spyOn(publicClient, 'get').mockResolvedValue({ data: { data: { plans: [offer], addOns: [inventory, queue] } } });
   let body: Record<string, unknown> | undefined;

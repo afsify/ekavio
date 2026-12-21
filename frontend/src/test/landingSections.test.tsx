@@ -15,23 +15,34 @@ describe('public landing content', () => {
   it('has one primary heading and truthful calls to action', () => {
     render(page());
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    const hero = screen.getByRole('region', { name: /Run your daily business/ });
+    const heading = 'Keep the workday in view.';
+    const hero = screen.getByRole('region', { name: heading });
+    expect(within(hero).getByRole('heading', { name: heading, level: 1 })).toBeTruthy();
     expect(within(hero).getByRole('link', { name: /Request Access/ }).getAttribute('href')).toBe('#pricing');
     expect(within(hero).getByRole('link', { name: 'See what is included' }).getAttribute('href')).toBe('#modules');
-    expect(within(hero).getByRole('list', { name: 'How access works' }).textContent).toMatch(/No instant purchase.*No automatic charges.*Staging access only/);
+    expect(within(hero).getByText('Staging access is reviewed by an operator.')).toBeTruthy();
   });
 
-  it('presents exactly the four implemented modules and the shared foundation', () => {
+  it('presents exactly eight capabilities and distinguishes them from the shared workspace', () => {
     render(page());
-    const modules = screen.getByRole('region', { name: 'Choose what your business needs.' });
-    expect(within(modules).getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['Queue & Appointments', 'Staff Attendance', 'Customer Dues', 'Inventory', 'The foundation comes with your workspace.']);
-    expect(screen.getAllByRole('list').some((list) => list.tagName === 'OL' && list.children.length === 3)).toBe(true);
+    const modules = within(screen.getByRole('region', { name: 'Tools for the way you work' }));
+    expect(modules.getByText('Customers, services, roles and branches form the workspace. Additional capabilities depend on your plan, enabled modules and permissions.')).toBeTruthy();
+    const items = within(modules.getByRole('list')).getAllByRole('listitem');
+    expect(items.map(item => within(item).getByRole('heading', { level: 3 }).textContent)).toEqual([
+      'Queue & appointments', 'Tasks', 'Customer Dues', 'Inventory',
+      'Staff Attendance', 'CRM & follow-ups', 'Purchasing', 'HR Plus',
+    ]);
   });
 
   it('labels the illustration and makes no invented commercial, certification or metric claims', () => {
     const { container } = render(page());
-    expect(screen.getByText('Illustration only. Not live customer data.')).toBeTruthy();
-    expect(container.querySelector('.preview-nav')?.getAttribute('aria-hidden')).toBe('true');
+    const figure = screen.getByRole('figure', { name: 'From booking to service' });
+    expect(figure.querySelector('figcaption')?.textContent).toBe('Illustration only. Not live customer data.');
+    const steps = within(figure).getByRole('list');
+    expect(steps.tagName).toBe('OL');
+    expect(within(steps).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(figure).queryByRole('link')).toBeNull();
+    expect(within(figure).queryByRole('button')).toBeNull();
     expect(container.textContent).not.toMatch(/₹|trusted by|testimonial|ISO ?27001|SOC ?2|GDPR|HIPAA|\d+(\.\d+)?\s?%|uptime of/i);
     expect(screen.getByText('Not yet. This staging experience does not change the current NO-GO decision for real customer data.')).toBeTruthy();
   });

@@ -131,7 +131,7 @@ for (const theme of ['Light', 'Dark', 'System']) {
         expect(ratios).toHaveLength(2);
         for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
         if (width < 1024) {
-          const opener = page.getByRole('button', { name: 'Open navigation', exact: true });
+          const opener = page.getByRole('button', { name: width < 768 ? 'More' : 'Open navigation', exact: true });
           await opener.focus();
           await page.keyboard.press('Enter');
           await expect(page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Platform Operations', exact: true })).toBeVisible();

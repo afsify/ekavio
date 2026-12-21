@@ -100,7 +100,11 @@ test('server paging, search and independent filter reset keep response scope and
   });
   await page.goto('/customers'); await expect(page.getByRole('heading', { name: 'QA server page 1' })).toBeVisible();
   await page.getByRole('button', { name: 'Next', exact: true }).click(); await expect(page.getByRole('heading', { name: 'QA server page 2' })).toBeVisible();
-  await page.getByLabel('Search customers', { exact: true }).fill('Private search'); await expect(page.getByRole('heading', { name: 'QA server page 1' })).toBeVisible();
+  const beforeSearch = requests.length;
+  await page.getByLabel('Search customers', { exact: true }).fill('Private search');
+  await expect.poll(() => requests.at(-1)?.searchParams.get('search')).toBe('Private search');
+  await expect(page.getByRole('heading', { name: 'QA server page 1' })).toBeVisible();
+  expect(requests.slice(beforeSearch).map(url => [url.searchParams.get('search'), url.searchParams.get('page')])).toEqual([['Private search', '1']]);
   await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByRole('combobox', { name: 'Custom field filter', exact: true }).selectOption('reference'); await page.getByLabel('Filter value', { exact: true }).fill('Private field');
   await expect.poll(() => requests.at(-1)?.searchParams.get('value')).toBe('Private field');

@@ -32,10 +32,33 @@ for (const width of widths) for (const theme of ['light', 'dark', 'system'] as c
     await page.getByRole('region', { name: 'Task search and filters' }).getByRole('button', { name: 'Reset filters', exact: true }).click(); await expect(page.getByRole('alert')).toContainText('QA simulated service unavailable'); await capture('error');
     await page.unroute(`${api}/api/tasks?**`); await page.getByRole('button', { name: 'Retry', exact: true }).click(); await expect(page.getByRole('button', { name: `View ${title}`, exact: true }).filter({ visible: true })).toBeVisible();
     if (width < 1024) {
-      const trigger = page.getByRole('button', { name: 'Open navigation', exact: true }); await trigger.click();
-      const sidebar = page.getByRole('complementary', { name: 'Workspace sidebar' }); await expect(sidebar.getByRole('link', { name: 'EkaVio workspace', exact: true })).toBeFocused();
-      await page.keyboard.press('Shift+Tab'); expect(await sidebar.evaluate(node => node.contains(document.activeElement))).toBe(true); await capture('navigation');
-      await page.keyboard.press('Escape'); await expect(trigger).toBeFocused();
+      const trigger = width < 768
+        ? page.getByRole('navigation', { name: 'Mobile navigation', exact: true }).getByRole('button', { name: 'More', exact: true })
+        : page.getByRole('button', { name: 'Open navigation', exact: true });
+      await expect(trigger).toHaveAttribute('aria-controls', 'workspace-sidebar');
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+      await trigger.focus();
+      await page.keyboard.press('Enter');
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      const sidebar = page.getByRole('complementary', { name: 'Workspace sidebar', exact: true });
+      await expect(sidebar).toHaveAttribute('id', 'workspace-sidebar');
+      const tasks = sidebar.getByRole('navigation', { name: 'Main navigation', exact: true }).getByRole('link', { name: 'Tasks', exact: true });
+      await expect(tasks).toBeVisible();
+      await expect(tasks).toHaveAttribute('href', '/tasks');
+      await expect(tasks).toHaveAttribute('aria-current', 'page');
+
+      const brand = sidebar.getByRole('link', { name: 'EkaVio workspace', exact: true });
+      await expect(brand).toBeFocused();
+      await page.keyboard.press('Shift+Tab');
+      expect(await sidebar.evaluate(node => node.contains(document.activeElement))).toBe(true);
+      await capture('navigation');
+      await page.keyboard.press('Tab');
+      await expect(brand).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(sidebar).toBeHidden();
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      await expect(trigger).toBeFocused();
     }
   });
 }

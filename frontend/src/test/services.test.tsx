@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { MemoryRouter, Link } from 'react-router-dom';
@@ -52,6 +52,25 @@ it('isolates a draft and aborts an old pending response when branch authority ch
 it('does not expose the Service editor without services.manage', () => {
   useAppStore.setState({ user: { id: 'qa-user', permissions: ['services.read'] } as never }); mount(); expect(screen.queryByRole('button', { name: 'Create service' })).toBeNull();
 });
+it.each([[1, 'Not available'], [2, 'Availability unconfirmed']] as const)(
+  'distinguishes an absent service with %s branch pages and includes visible action text in accessible names',
+  async (totalPages, expected) => {
+    const absent = { ...service, id: 'qa-absent', name: 'QA not in branch result' };
+    vi.mocked(client.get).mockImplementation(async (_url, config) => ({ data: {
+      data: (config?.params as { scope?: string } | undefined)?.scope === 'branch' ? [service] : [service, absent], pagination: { totalPages },
+    } }) as never);
+    mount();
+    await screen.findByRole('heading', { name: absent.name });
+    const card = (name: string) => within(screen.getAllByRole('article').find(article => within(article).queryByRole('heading', { name }))!);
+    const shown = card(service.name);
+    await shown.findByText('Available', { exact: true });
+    expect(card(absent.name).getByText(expected, { exact: true })).toBeTruthy();
+    for (const button of shown.getAllByRole('button')) {
+      expect(button.getAttribute('aria-label')).toContain(button.textContent?.trim());
+    }
+    expect(client.get).toHaveBeenCalledWith('/services', expect.objectContaining({ params: expect.objectContaining({ scope: 'organization', page: 1, limit: 20 }) }));
+  },
+);
 it('captures edit identity and does not turn metadata updates into provider assignment', async () => {
   mount(); fireEvent.click(await screen.findByRole('button', { name: 'Edit QA existing' })); await screen.findByLabelText('Service name');
   fireEvent.change(screen.getByLabelText('Service name'), { target: { value: 'QA edited' } }); confirm(); await waitFor(() => expect(client.patch).toHaveBeenCalledTimes(1));
@@ -66,4 +85,36 @@ it('treats post-commit refresh failure as uncertain even if the read was rejecte
   vi.mocked(client.post).mockImplementation(async () => { vi.mocked(client.get).mockRejectedValue(new AxiosError('Read rejected', undefined, undefined, undefined, { status: 400, data: {}, statusText: '', headers: {}, config: {} as never })); return { data: service }; });
   await create(); confirm(); await waitFor(() => expect(screen.getByRole('button', { name: 'Save service' }).hasAttribute('disabled')).toBe(true));
   expect(screen.queryByRole('button', { name: 'Return to service editor' })).toBeNull(); expect(client.post).toHaveBeenCalledTimes(1); vi.mocked(client.get).mockImplementation(get);
+});
+
+it('spends one catalogue GET on a burst of 12 keystrokes and aborts an obsolete read', async () => {
+  vi.useFakeTimers();
+  try {
+    const original = vi.mocked(client.get).getMockImplementation()!;
+    let staleSignal: AbortSignal | undefined;
+    vi.mocked(client.get).mockImplementation((url, config) => {
+      const params = config?.params as { scope?: string; search?: string } | undefined;
+      if (url === '/services' && params?.scope === 'organization' && !params.search) {
+        staleSignal = config?.signal as AbortSignal;
+        return new Promise(() => undefined);
+      }
+      return original(url, config);
+    });
+    mount();
+    const search = screen.getByRole('searchbox', { name: 'Search services' });
+    const catalogueReads = () => vi.mocked(client.get).mock.calls.filter(([url, config]) =>
+      url === '/services' && (config?.params as { scope?: string } | undefined)?.scope === 'organization');
+    expect(catalogueReads()).toHaveLength(1);
+    for (let length = 1; length <= 12; length++) {
+      fireEvent.change(search, { target: { value: 'Consultation'.slice(0, length) } });
+      await act(() => vi.advanceTimersByTimeAsync(20));
+    }
+    expect(staleSignal?.aborted).toBe(true);
+    expect(catalogueReads()).toHaveLength(1);
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    expect(catalogueReads()).toHaveLength(2);
+    expect(catalogueReads()[1]?.[1]?.params).toMatchObject({ search: 'Consultation', page: 1 });
+  } finally {
+    vi.useRealTimers();
+  }
 });

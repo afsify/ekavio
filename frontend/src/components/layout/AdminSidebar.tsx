@@ -44,8 +44,8 @@ export function AdminSidebar({ isOpen, onClose, compact = false, onCompact }: { 
   const items = visibleDestinations(user?.permissions ?? [], entitlements, isPlatformOperator);
   return <>{isOpen && <button className="nav-backdrop" aria-label="Close navigation overlay" onClick={onClose} />}
     <aside id={workspaceSidebarId} ref={sidebarRef} className={`workspace-nav ${isOpen ? 'is-open' : ''} ${compact ? 'is-compact' : ''}`} aria-label="Workspace sidebar">
-      <div className="sidebar-brand"><Link className="brand" to="/dashboard" aria-label="EkaVio workspace" onClick={onClose}><BrandLockup /></Link><button className="nav-close icon-button" onClick={onClose} aria-label="Close navigation"><X size={20} aria-hidden="true" /></button></div>
-      {onCompact && <button className="sidebar-collapse quiet-button" onClick={onCompact} aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}>{compact ? <PanelLeftOpen size={18} aria-hidden="true" /> : <><PanelLeftClose size={18} aria-hidden="true" /> <span>Compact navigation</span></>}</button>}
+      <div className="sidebar-brand"><Link className="brand" to="/dashboard" aria-label="EkaVio workspace" onClick={onClose}><BrandLockup /></Link><button className="nav-close icon-button" onClick={onClose} aria-label="Close navigation"><X size={20} aria-hidden="true" /></button>
+      {onCompact && <button className="sidebar-collapse icon-button" title={compact ? 'Expand sidebar' : 'Collapse sidebar'} onClick={onCompact} aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar'}>{compact ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}<span className="sidebar-toggle-label">{compact ? 'Expand sidebar' : 'Collapse sidebar'}</span></button>}</div>
       <nav aria-label="Main navigation">{navigationGroups.map(group => {
         const members = items.filter(item => navigationGroup(item) === group);
         if (!members.length) return null;
@@ -54,7 +54,7 @@ export function AdminSidebar({ isOpen, onClose, compact = false, onCompact }: { 
         const expanded = active || !collapsed.has(group);
         // A group whose only destination shares its name (Home) needs no collapsible heading or extra tab stop.
         if (!compact && members.length === 1 && members[0]!.name === group) return <div className="nav-group nav-group-solo" key={group}>{links}</div>;
-        return compact ? <section className="nav-group" key={group} aria-label={group}>{links}</section> : <details className="nav-group" key={group} open={expanded}><summary onClick={event => {
+        return compact ? <section className="nav-group" key={group} aria-label={group}>{links}</section> : <details className="nav-group" data-operator={group === 'Platform operations'} key={group} open={expanded}><summary onClick={event => {
           event.preventDefault();
           if (active) return; // The current destination must remain visible.
           setCollapsed(previous => { const next = new Set(previous); if (next.has(group)) next.delete(group); else next.add(group); return next; });
