@@ -1,5 +1,5 @@
 import { describe,it,expect,vi,afterEach } from 'vitest';
-import { render,screen,cleanup,fireEvent,waitFor } from '@testing-library/react';
+import { render,screen,cleanup,fireEvent,waitFor,within } from '@testing-library/react';
 import { QueryClient,QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import PurchasingPage from '../pages/Purchasing/PurchasingPage';
@@ -13,9 +13,9 @@ vi.mock('../api/client',()=>({client:{get:vi.fn(),post:vi.fn(),patch:vi.fn()}}))
 afterEach(()=>{cleanup();vi.clearAllMocks();});
 const entitlements={modules:[{key:'purchasing',enabled:true},{key:'inventory',enabled:true}]} as never;
 const empty={data:[],total:0,page:1,limit:20};
-function setup(element:React.ReactNode,permissions=['purchasing.read','purchasing.manage','inventory.read','inventory.manage'],inventory=true){
+function setup(element:React.ReactNode,permissions=['purchasing.read','purchasing.manage','inventory.read','inventory.manage'],inventory=true,orderFixture?:Order){
  useAppStore.setState({user:{id:'qa',permissions} as never,activeTenantId:'org',activeBranchId:'branch',entitlements:inventory?entitlements:{modules:[{key:'purchasing',enabled:true}]} as never});
- vi.mocked(client.get).mockImplementation(async path=>({data:path==='/inventory'?empty:{data:path==='/purchasing/overview'?{open:'0',partial:'0',awaiting:'0',recent:'0'}:empty}}) as never);
+ vi.mocked(client.get).mockImplementation(async path=>({data:path==='/inventory'?empty:{data:path==='/purchasing/overview'?{open:'0',partial:'0',awaiting:'0',recent:'0'}:orderFixture&&path==='/purchasing/orders'?{...empty,data:[orderFixture],total:1}:orderFixture&&path==='/purchasing/orders/'+orderFixture.id?orderFixture:empty}}) as never);
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter>{element}</MemoryRouter></QueryClientProvider>);
 }
 const order={id:'order',human_reference:'EV-PO-QA',version:2,lines:[{id:'line',inventory_item_id:'item',item_name_snapshot:'QA flour',unit_code_snapshot:'kg',ordered_quantity:'10.000',received_quantity:'4.000',remaining_quantity:'6.000',unit_price_minor:'125',line_amount_minor:'1250'}]} as Order;
@@ -26,6 +26,24 @@ describe('Purchasing presentation and exact commands',()=>{
  it('receiving requires positive bounded milli quantities',()=>{expect(validReceiptQuantity('6','6.000')).toBe(true);for(const q of ['0','6.001','1.0001','-1','1e2'])expect(validReceiptQuantity(q,'6.000')).toBe(false);});
  it('supplier-only access explains Inventory dependency without querying orders',async()=>{setup(<PurchasingPage/>,['purchasing.read','purchasing.manage'],false);await screen.findByRole('heading',{name:'Inventory access required for Purchase Orders'});expect(screen.queryByRole('button',{name:'Create Purchase Order'})).toBeNull();expect(vi.mocked(client.get).mock.calls.some(([path])=>path==='/purchasing/orders')).toBe(false);});
  it('read-only role has no mutation controls',async()=>{setup(<PurchasingPage/>,['purchasing.read','inventory.read']);await screen.findByRole('heading',{name:'No Purchase Orders yet'});expect(screen.queryByRole('button',{name:'Create Purchase Order'})).toBeNull();});
+ it('reloads authoritative order after a failed transition without resubmitting', async () => {
+  const draft = {...order, supplier_name:'Synthetic Supplier', status:'draft', total_minor:'1250', order_date:'2026-10-08'} as Order;
+  vi.mocked(client.post).mockRejectedValue(new Error('Synthetic response loss'));
+  setup(<PurchasingPage/>, undefined, true, draft);
+  fireEvent.click(within(await screen.findByRole('table')).getByRole('button', {name:'View EV-PO-QA'}));
+  fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', {name:'Mark as Ordered'}));
+  const confirm = within(screen.getByRole('dialog')).getByRole('button', {name:'Confirm Mark as Ordered'});
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  const reload = await screen.findByRole('button', {name:'Reload order'});
+  expect(vi.mocked(client.post)).toHaveBeenCalledTimes(1);
+  expect(client.post).toHaveBeenCalledWith('/purchasing/orders/order/status', {expectedVersion:2,status:'ordered'});
+  expect((within(screen.getByRole('dialog')).getByRole('button', {name:'Confirm Mark as Ordered'}) as HTMLButtonElement).disabled).toBe(true);
+  vi.mocked(client.get).mockClear();
+  fireEvent.click(reload);
+  await waitFor(() => expect(client.get).toHaveBeenCalledWith('/purchasing/orders/order', expect.anything()));
+  expect(client.post).toHaveBeenCalledTimes(1);
+ });
  it('supplier search is bounded and server-paginated',async()=>{setup(<SuppliersPage/>);await screen.findByRole('heading',{name:'No suppliers yet'});const search=screen.getByRole('searchbox',{name:'Search suppliers'});expect(search.getAttribute('maxlength')).toBe('200');fireEvent.change(search,{target:{value:'QA'}});await waitFor(()=>expect(client.get).toHaveBeenCalledWith('/suppliers',expect.objectContaining({params:expect.objectContaining({search:'QA',limit:20,page:1})})));});
  it('name-only supplier creation remains valid and contacts are optional',async()=>{vi.mocked(client.post).mockResolvedValue({data:{data:{id:'supplier'}}});setup(<SupplierEditor supplier={null} done={async()=>{}} close={()=>{}}/>);fireEvent.change(screen.getByLabelText('Supplier name'),{target:{value:'Local Supplier'}});fireEvent.click(screen.getByRole('button',{name:'Review'}));fireEvent.click(screen.getByRole('button',{name:'Save Supplier'}));await waitFor(()=>expect(client.post).toHaveBeenCalledWith('/suppliers',expect.objectContaining({name:'Local Supplier',phone:null,email:null,gstin:null})));});
  it('supplier validation rejects malformed optional email in the native form',()=>{setup(<SupplierEditor supplier={null} done={async()=>{}} close={()=>{}}/>);const email=screen.getByLabelText('Email (optional)') as HTMLInputElement;fireEvent.change(email,{target:{value:'not-an-email'}});expect(email.checkValidity()).toBe(false);expect(screen.getByLabelText('GSTIN (optional)').getAttribute('maxlength')).toBe('15');});
