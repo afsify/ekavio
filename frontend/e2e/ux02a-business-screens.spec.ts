@@ -56,8 +56,9 @@ async function capture(page: Page, name: string) {
   }
 }
 
-for (const width of [320, 768, 1440]) for (const theme of ['light', 'dark', 'system'] as const) {
+for (const width of [320, 390, 768, 1440]) for (const theme of ['light', 'dark', 'system'] as const) {
   for (const screen of ['dashboard', 'crm', 'tasks'] as const) {
+    if (width === 390 && screen !== 'tasks') continue;
     test(`UX02A ${screen} ${width} ${theme}`, async ({ page }) => {
       if (screen === 'dashboard') await overview(page);
       else if (screen === 'crm') await relationshipFixture(page);

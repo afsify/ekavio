@@ -2,7 +2,10 @@ import '../OptionalOperations.css';
 import { useRef, useState } from 'react';
 import { useMutation,useQuery,useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { client } from '../../api/client';
+import { ApiCooldownError } from '../../api/rateLimit';
+import { uncertainWrite } from '../../utils/mutationOutcome';
 import { useAppStore } from '../../store/useAppStore';
 import { useRecordLink } from '../../hooks/useRecordLink';
 import { Input } from '../../components/ui/Input';
@@ -13,6 +16,21 @@ import { RelationshipRecords } from '../../components/ui/RelationshipRecords';
 import { Skeleton, StatusBadge } from '../../components/ui/WorkspacePrimitives';
 import { History,LoadError } from './shared';
 import { OrderEditor,ReceiveEditor } from './forms';
+function transitionErrorMessage(error: unknown) {
+ if (uncertainWrite(error)) return 'Order status could not be confirmed. Reload the order before taking another action.';
+ if (error instanceof ApiCooldownError) return 'The request was paused by a rate limit. Wait before reloading the order.';
+ if (isAxiosError<{ message?: unknown }>(error)) {
+  const { status, data } = error.response ?? {};
+  if (status === 409) {
+   if (data?.message === 'Order requires active canonical items with matching units') {
+    return 'The order was not updated. Review the draft and check that every Inventory item is active and uses the unit shown in the order.';
+   }
+   return 'The order was not updated. Reload it and review its current status and the actions still available.';
+  }
+  if (status === 401 || status === 403) return 'The order was not updated. Check your sign-in and Purchasing access before taking another action.';
+ }
+ return 'The order change was rejected. Reload the order and review it before taking another action.';
+}
 export default function PurchasingPage(){const {activeTenantId,activeBranchId}=useAppStore();return <Workspace key={activeTenantId+':'+activeBranchId}/>;}
 function Workspace(){
  const {scope,manage,inventoryRead,receive,reports}=usePurchasingAccess(),cache=useQueryClient();
@@ -26,11 +44,16 @@ function Workspace(){
  const selected=useQuery({queryKey:['purchasing',...scope,'order',detail],enabled:inventoryRead&&Boolean(detail),queryFn:({signal})=>get<Order>('/purchasing/orders/'+detail,undefined,signal)});
  const refresh=async()=>{await Promise.all(['purchasing','inventory','dashboard','dashboardStats'].map(k=>cache.invalidateQueries({queryKey:[k]})));};
  const done=async()=>{await refresh();setEditing(undefined);if(receiving)setDetail(receiving.id);setReceiving(null);};
- const statusChange=useMutation({mutationFn:()=>client.post('/purchasing/orders/'+transition!.order.id+'/status',{expectedVersion:transition!.order.version,status:transition!.status}),onSuccess:async()=>{await refresh();setTransition(null);}});
+ const statusChange=useMutation({
+  retry:false,
+  mutationFn:({order,status}:NonNullable<typeof transition>)=>client.post('/purchasing/orders/'+order.id+'/status',{expectedVersion:order.version,status}),
+  onSuccess:async()=>{await refresh();setTransition(null);},
+  onError:(_error,{order})=>cache.invalidateQueries({queryKey:['purchasing',...scope,'order',order.id],exact:true,refetchType:'none'}),
+ });
  const confirmTransition = () => {
   if (!manage || !transition || confirming.current || statusChange.isError) return;
   confirming.current = true;
-  statusChange.mutate(undefined, { onSettled: () => { confirming.current = false; } });
+  statusChange.mutate(transition, { onSettled: () => { confirming.current = false; } });
  };
  const filter=(key:string,value:string)=>{setPage(1);setFilters(old=>{const next={...old};if(value)next[key]=value;else delete next[key];return next;});};
  return <div className="page-stack operations-workspace optional-operations">
@@ -50,6 +73,6 @@ function Workspace(){
   {editing!==undefined&&<OrderEditor key={editing?.id??'new'} order={editing} done={done} close={()=>setEditing(undefined)}/>}
   <AdvancedModal isOpen={inventoryRead&&Boolean(detail)} onClose={()=>setDetail(null)} title="Purchase Order details" className="optional-operations-dialog" size="xl" presentation="drawer">{selected.isPending?<Skeleton label="Loading order…"/>:selected.isError?<LoadError error={selected.error} retry={()=>void selected.refetch()}/>:selected.data&&<div className="page-stack"><h2 className="break-words">{selected.data.supplier_name}</h2><p className="break-all">{selected.data.human_reference}</p><p className="capitalize">{label(selected.data.status)} · Version {selected.data.version}</p><p>{selected.data.branch_name} · Created by {selected.data.actor_name}</p><dl className="optional-record-facts"><div><dt>Order date</dt><dd>{businessDate(selected.data.order_date)}</dd></div><div><dt>Expected delivery</dt><dd>{businessDate(selected.data.expected_delivery_date)}</dd></div><div><dt>Ordered value</dt><dd>{exactRupees(selected.data.total_minor)}</dd></div></dl><p className="break-words">{selected.data.notes||'No order notes'}</p><div className="record-actions">{manage&&selected.data.status==='draft'&&<><button className="quiet-button" disabled={selected.isFetching} onClick={()=>{setDetail(null);setEditing(selected.data!);}}>Edit draft</button><button className="action-link" disabled={selected.isFetching} onClick={()=>{statusChange.reset();setTransition({order:selected.data!,status:'ordered'});setDetail(null);}}>Mark as Ordered</button></>}{manage&&['draft','ordered'].includes(selected.data.status)&&<button className="quiet-button" disabled={selected.isFetching} onClick={()=>{statusChange.reset();setTransition({order:selected.data!,status:'cancelled'});setDetail(null);}}>Cancel unreceived order</button>}{receive&&['ordered','partially_received'].includes(selected.data.status)&&<button className="action-link" disabled={selected.isFetching} onClick={()=>{setDetail(null);setReceiving(selected.data!);}}>Receive Goods</button>}</div>{!receive&&['ordered','partially_received'].includes(selected.data.status)&&<p>Receiving requires both Purchasing manage and Inventory manage.</p>}<section className="page-stack" aria-label="Ordered item snapshots"><h3>Ordered item snapshots</h3>{selected.data.lines?.map(l=><article className="panel page-stack" key={l.id}><h4 className="break-words">{l.item_name_snapshot} · {l.sku_snapshot||'No SKU'} · {l.unit_code_snapshot}</h4><p>Ordered {l.ordered_quantity} · Received {l.received_quantity} · Remaining {l.remaining_quantity}</p><p>Agreed unit price {exactRupees(l.unit_price_minor)} · Line value {exactRupees(l.line_amount_minor)}</p><Link className="quiet-button" to={'/inventory?item='+l.inventory_item_id}>View canonical item</Link></article>)}</section><section className="page-stack"><h3>Recent receipts (latest 50)</h3>{!selected.data.receipts?.length&&<p>No goods received.</p>}{selected.data.receipts?.map(r=><article className="panel page-stack" key={r.id}><h4 className="break-all">{r.human_reference}</h4><p>{r.actor_name} · {time(r.received_at)}</p><p className="break-words">{r.notes||'No receiving notes'}</p>{r.lines?.map(l=><div key={l.id}><p>{l.item_name_snapshot} · {l.quantity} {l.unit_code_snapshot}</p><Link className="quiet-button" to={'/inventory?item='+l.inventory_item_id+'&movement='+l.movement_id}>View canonical movement</Link></div>)}</article>)}</section><History events={selected.data.activity??[]}/><p className="muted">Latest 50 events. All receipts remain in paginated Receiving history.</p></div>}</AdvancedModal>
   {receiving&&<ReceiveEditor key={receiving.id} order={receiving} done={done} close={()=>setReceiving(null)}/>}
-  <AdvancedModal isOpen={Boolean(transition)} closeOnEscape={!statusChange.isPending} closeOnBackdropClick={!statusChange.isPending} onClose={()=>{if(!statusChange.isPending)setTransition(null);}} title={transition?.status==='ordered'?'Mark as Ordered':'Cancel unreceived order'}>{transition&&<div className="page-stack"><p className="break-all">{transition.order.human_reference}</p><p>{transition.status==='ordered'?'This is an internal status action. It does not email the Supplier or add stock. Ordered snapshots can no longer be edited.':'Only unreceived orders can be cancelled. This does not reverse stock or delete history.'}</p>{statusChange.isError&&<><p role="alert" className="error-text">Order status could not be confirmed. Reload the order before taking another action.</p><button className="quiet-button" onClick={() => { setDetail(transition.order.id); setTransition(null); }}>Reload order</button></>}<button className="action-link" disabled={!manage || statusChange.isPending || statusChange.isError} onClick={confirmTransition}>{statusChange.isPending?'Saving…':'Confirm '+(transition.status==='ordered'?'Mark as Ordered':'cancellation')}</button></div>}</AdvancedModal>
+  <AdvancedModal isOpen={Boolean(transition)} closeOnEscape={!statusChange.isPending} closeOnBackdropClick={!statusChange.isPending} onClose={()=>{if(!statusChange.isPending)setTransition(null);}} title={transition?.status==='ordered'?'Mark as Ordered':'Cancel unreceived order'}>{transition&&<div className="page-stack"><p className="break-all">{transition.order.human_reference}</p><p>{transition.status==='ordered'?'This is an internal status action. It does not email the Supplier or add stock. Ordered snapshots can no longer be edited.':'Only unreceived orders can be cancelled. This does not reverse stock or delete history.'}</p>{statusChange.isError&&<><p role="alert" className="error-text">{transitionErrorMessage(statusChange.error)}</p><button className="quiet-button" onClick={() => { setDetail(transition.order.id); setTransition(null); }}>Reload order</button></>}<button className="action-link" disabled={!manage || statusChange.isPending || statusChange.isError} onClick={confirmTransition}>{statusChange.isPending?'Saving…':'Confirm '+(transition.status==='ordered'?'Mark as Ordered':'cancellation')}</button></div>}</AdvancedModal>
  </div>;
 }
