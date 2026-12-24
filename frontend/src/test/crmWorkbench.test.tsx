@@ -71,6 +71,20 @@ describe('Server-backed CRM stage workbench', () => {
     await screen.findByText('17 matching leads');
     expect(client.post).not.toHaveBeenCalled(); expect(client.patch).not.toHaveBeenCalled();
   });
+  it('coalesces a directory search burst into one scoped request', async () => {
+    setup({}, true);
+    await screen.findByRole('heading', { name: 'Lead directory' });
+    vi.mocked(client.get).mockClear();
+    const input = screen.getByRole('searchbox', { name: 'Search leads' });
+    for (const value of ['S', 'Syn', 'Synthetic']) fireEvent.change(input, { target: { value } });
+    expect(screen.queryByRole('heading', { name: 'Lead directory' })).toBeNull();
+    expect(vi.mocked(client.get).mock.calls.filter(([path]) => path === '/crm/leads')).toHaveLength(0);
+    await screen.findByRole('heading', { name: 'Lead directory' });
+    const reads = vi.mocked(client.get).mock.calls.filter(([path]) => path === '/crm/leads');
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.[1]?.params).toEqual({ search: 'Synthetic', page: 1, limit: 20 });
+    expect(window.location.search).not.toContain('Synthetic');
+  });
   it('filter changes restart board paging and never put search terms in the URL', async () => {
     setup({}, true); await screen.findByRole('heading', { name: 'Lead directory' });
     fireEvent.click(screen.getByRole('button', { name: 'pipeline' }));

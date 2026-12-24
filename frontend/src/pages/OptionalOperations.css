@@ -1,0 +1,128 @@
+/* Scoped to Batch D workspaces. Keep table and dialog semantics in the shared primitives. */
+.optional-operations {
+  min-width: 0;
+  gap: 16px;
+}
+
+.optional-operations :where(.page-heading, .operations-summary, .operations-roster, .record-actions) > * {
+  min-width: 0;
+}
+
+.optional-operations :where(h1, h2, h3, dd, .record-title) {
+  overflow-wrap: anywhere;
+}
+
+.optional-operations :where(.operations-summary, .operations-roster) {
+  gap: 12px;
+}
+
+.optional-operations .operations-summary {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+
+.optional-operations :where(.operations-summary) > .panel {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 14px;
+  box-shadow: none;
+}
+
+.optional-operations .stat-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.optional-operations :where(.catalogue-grid, .hr-window-controls) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.optional-operations :where(.catalogue-grid, .operations-toolbar, .hr-window, .task-search-panel, .crm-controls) {
+  padding: 14px;
+  box-shadow: none;
+}
+
+.optional-operations .hr-window-controls {
+  display: grid;
+}
+
+.optional-operations .hr-window p {
+  margin-block-start: 10px;
+}
+
+.optional-operations :where(.operations-section-nav, .crm-sections) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-block-end: 1px solid var(--border);
+  padding-block-end: 10px;
+}
+
+.optional-operations :where(.operations-section-nav) button:is([aria-current="page"], [aria-pressed="true"]),
+.optional-operations .hr-period button[aria-pressed="true"] {
+  color: var(--primary-readable);
+  border-color: var(--primary-readable);
+  background: var(--surface-subtle);
+}
+
+.optional-record-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.optional-record-facts dt {
+  color: var(--text-secondary);
+  font-size: var(--font-sm);
+}
+
+.optional-record-facts dd {
+  margin: 4px 0 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.optional-operations-dialog :where(p, dt, dd, h2, h3) {
+  overflow-wrap: anywhere;
+}
+
+.optional-operations-dialog :where(.detail-section, .operations-record-heading) {
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .optional-operations {
+    gap: 12px;
+  }
+
+  .optional-operations :where(.operations-section-nav, .crm-sections) > button {
+    min-height: 44px;
+  }
+
+  .optional-operations :where(.record-actions, .hr-period) > :is(button, a),
+  .optional-operations-dialog :where(.dialog-actions, .record-actions) > :is(button, a) {
+    min-height: 44px;
+  }
+
+  .optional-operations .operations-summary {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+  }
+
+  .optional-operations .operations-summary > .panel {
+    padding: 12px;
+  }
+
+  .optional-operations :where(.catalogue-grid, .hr-window-controls) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .optional-operations :where(.operations-toolbar, .catalogue-grid, .hr-window, .crm-controls) {
+    padding: 12px;
+  }
+}

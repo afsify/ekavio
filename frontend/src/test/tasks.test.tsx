@@ -67,6 +67,22 @@ it('search, supported filters and page changes remain server parameters; reset r
   fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
   await waitFor(() => expect(requestParams(vi.mocked(client.get).mock.calls.at(-1)?.[1])?.search).toBe(''));
 });
+it('coalesces a search burst from page two into one page-one request', async () => {
+  setup();
+  await directoryOpen();
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  await waitFor(() => expect(requestParams(vi.mocked(client.get).mock.calls.at(-1)?.[1])?.page).toBe(2));
+  await directoryOpen();
+  vi.mocked(client.get).mockClear();
+  const search = screen.getByLabelText('Search task titles');
+  for (const value of ['N', 'Need', 'Needle']) fireEvent.change(search, { target: { value } });
+  expect(screen.queryByRole('button', { name: 'View QA task' })).toBeNull();
+  expect(client.get).not.toHaveBeenCalled();
+  await directoryOpen();
+  expect(client.get).toHaveBeenCalledTimes(1);
+  expect(requestParams(vi.mocked(client.get).mock.calls[0]?.[1])).toMatchObject({ search: 'Needle', page: 1 });
+  expect(client.post).not.toHaveBeenCalled();
+});
 it('detail reads actual history and record actions instead of inferring from role', async () => {
   setup(); fireEvent.click(await directoryOpen());
   await screen.findByRole('heading', { name: 'Task created · Version 1' }); expect(within(screen.getByRole('dialog')).getByText('Retained description')).toBeTruthy();

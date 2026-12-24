@@ -48,6 +48,7 @@
   },
   "overrides": {
     "ws": "8.23.0",
+    "jsdom": { "parse5": "8.1.1" },
     "deepmerge": "$deepmerge",
     "workbox-build": { "glob": "14.0.6" },
     "eslint": { "minimatch": "11.0.10" },
