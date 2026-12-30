@@ -48,7 +48,12 @@ it.each([full, unavailable])('preserves reactivation intent after %s', async mes
   fireEvent.change(dialog.getByLabelText('Branch name'), { target: { value: 'Edited synthetic branch' } });
   fireEvent.click(dialog.getByRole('checkbox', { name: 'Active branch' }));
   submit();
-  expect((await dialog.findByRole('alert')).textContent).toContain(message);
+  const alert = await dialog.findByRole('alert');
+  expect(alert.textContent).toContain(message);
+  expect(alert.textContent).toContain('Go back to save this branch as inactive');
+  expect(alert.textContent).toContain(message === full
+    ? 'free an active slot before trying again'
+    : 'verify the branch limit before activating it');
   expect(success).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole('button', { name: /^Back$/ }));
   expect((dialog.getByLabelText('Branch name') as HTMLInputElement).value).toBe('Edited synthetic branch');
