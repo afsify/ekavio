@@ -1,0 +1,74 @@
+name: EkaVio audit lock resolution
+on:
+  push:
+    branches: [test/ekavio-v2-audit-lock-resolution]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact parent and inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = e611c5002a412be445ab81248e084f6f5336e88e
+          test "$(git rev-parse 'HEAD^^{tree}')" = 2bfb5b4cb69c61289043204f6bdd84534bb115cc
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/ekavio-audit-lock-resolution.yml backend/package.json frontend/package.json)"
+          test "$(git rev-parse HEAD^:backend/package.json)" = fd47319efc5260e7bcac2c45b927b7d537a6fc89
+          test "$(git rev-parse HEAD^:backend/package-lock.json)" = dac7fb851b0b665bc61e79f5dce4caa6efdda3d0
+          test "$(git rev-parse HEAD^:frontend/package.json)" = 4c672070182bc0ef3c48437f448eddbc4d52509a
+          test "$(git rev-parse HEAD^:frontend/package-lock.json)" = b40d3f2b1ca0a5297ef428117b8860445bb2ac5e
+          test "$(git hash-object --no-filters backend/package.json)" = d4ef2bd5172d4bbef07b69bc8057def08d8912ab
+          test "$(git hash-object --no-filters backend/package-lock.json)" = dac7fb851b0b665bc61e79f5dce4caa6efdda3d0
+          test "$(git hash-object --no-filters frontend/package.json)" = 66918c18329622ad04de0f56531705449a8809c4
+          test "$(git hash-object --no-filters frontend/package-lock.json)" = b40d3f2b1ca0a5297ef428117b8860445bb2ac5e
+      - name: Resolve and audit both complete lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
+            node:20.20.2-alpine3.23@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 \
+            sh -ec '
+              test "$(node -v)" = v20.20.2
+              unset NODE_ENV
+              export npm_config_registry=https://registry.npmjs.org/
+              failed=0
+              for package in backend frontend; do
+                (
+                  set -e
+                  cd "$package"
+                  test ! -e node_modules || exit 1
+                  npm install --package-lock-only --ignore-scripts --no-audit --no-fund --include=dev --include=optional --include=peer || exit 1
+                  test ! -e node_modules || exit 1
+                  node -e "const l=require(process.cwd()+\"/package-lock.json\"); for (const [name,p] of Object.entries(l.packages)) { if (!p.resolved) continue; if (name === \"node_modules/deepmerge\" && p.link === true && p.resolved === \"vendor/deepmerge-build\") continue; const u=new URL(p.resolved); if (u.origin !== \"https://registry.npmjs.org\" || u.username || u.password || u.search || u.hash || !/^sha512-/.test(p.integrity ?? \"\")) process.exit(1); }" || exit 1
+                  audit=0
+                  npm audit --include=dev --include=optional --include=peer --audit-level=low --json > "/tmp/$package-audit.json" || audit=$?
+                  node -e "const a=require(process.argv[1]); if (!a.metadata?.vulnerabilities) process.exit(1); console.log(process.argv[2], JSON.stringify(a.metadata.vulnerabilities)); for (const [name,v] of Object.entries(a.vulnerabilities ?? {})) console.log(name, v.severity)" "/tmp/$package-audit.json" "$package" || exit 1
+                  exit "$audit"
+                ) || failed=1
+              done
+              exit "$failed"
+            '
+      - name: Report lockfile patch only after passing audits
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git ls-files --others --exclude-standard)"
+          test "$(git diff --name-only)" = "$(printf '%s\n' backend/package-lock.json frontend/package-lock.json)"
+          git diff --check
+          git diff --no-ext-diff --no-textconv --binary -- backend/package-lock.json frontend/package-lock.json > "$RUNNER_TEMP/lockfiles.patch"
+          test "$(wc -c < "$RUNNER_TEMP/lockfiles.patch")" -le 131072
+          for file in backend/package-lock.json frontend/package-lock.json; do
+            sha256sum "$file"
+            git hash-object --no-filters "$file"
+          done
+          sha256sum "$RUNNER_TEMP/lockfiles.patch"
+          echo 'BEGIN LOCKFILE PATCH BASE64'
+          base64 -w 120 "$RUNNER_TEMP/lockfiles.patch"
+          echo 'END LOCKFILE PATCH BASE64'

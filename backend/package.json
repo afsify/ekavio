@@ -107,7 +107,7 @@
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "libphonenumber-js": "1.13.14",
-    "mongoose": "^9.13.0",
+    "mongoose": "9.13.5",
     "nodemailer": "10.1.4",
     "pg": "^8.23.0",
     "socket.io": "^4.8.4",
@@ -116,11 +116,12 @@
     "zod": "^4.4.3"
   },
   "overrides": {
-    "ws": "8.23.0",
-    "swagger-jsdoc": { "glob": "14.0.6" },
-    "eslint": { "minimatch": "11.0.10" },
-    "@eslint/config-array": { "minimatch": "11.0.10" },
-    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.10" }
+    "ws": "8.23.2",
+    "js-yaml": "4.3.3",
+    "swagger-jsdoc": { "glob": { ".": "14.0.9", "minimatch": "11.0.25" } },
+    "eslint": { "minimatch": "11.0.25" },
+    "@eslint/config-array": { "minimatch": "11.0.25" },
+    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.25" }
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

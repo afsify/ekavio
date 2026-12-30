@@ -47,14 +47,14 @@
     "zustand": "^5.0.14"
   },
   "overrides": {
-    "ws": "8.23.0",
+    "ws": "8.23.2",
     "jsdom": { "parse5": "8.1.1" },
     "deepmerge": "$deepmerge",
-    "workbox-build": { "glob": "14.0.6" },
-    "eslint": { "minimatch": "11.0.10" },
-    "@eslint/config-array": { "minimatch": "11.0.10" },
-    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.10" },
-    "filelist": { "minimatch": "11.0.10" }
+    "workbox-build": { "glob": { ".": "14.0.9", "minimatch": "11.0.25" } },
+    "eslint": { "minimatch": "11.0.25" },
+    "@eslint/config-array": { "minimatch": "11.0.25" },
+    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.25" },
+    "filelist": { "minimatch": "11.0.25" }
   },
   "devDependencies": {
     "deepmerge": "file:vendor/deepmerge-build",
