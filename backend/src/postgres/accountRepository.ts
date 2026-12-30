@@ -1,5 +1,6 @@
 import type { PostgresDatabase } from './database.js';
 import { lockNewPhone } from '../services/identityPolicy.js';
+import { assertActiveBranchCapacity } from './branchCapacity.js';
 import { assertSeatCapacity, lockOrganizationSeats, lockSeatCatalogue } from './seatCapacity.js';
 import type {
   AccountRepository,
@@ -38,6 +39,7 @@ export class PostgresAccountRepository implements AccountRepository {
       // No subscription is granted by legacy registration: this fails closed
       // and rolls back the new organization, rather than creating a free seat.
       await assertSeatCapacity(this.database, client, organizationId, 1);
+      await assertActiveBranchCapacity(this.database, client, organizationId, 1);
       const branch = await client.query<{ id: string }>(
         `INSERT INTO branches
           (legacy_mongo_id, organization_id, name, code, status, created_at, updated_at)

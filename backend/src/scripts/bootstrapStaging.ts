@@ -5,6 +5,7 @@ import { activateOperationalAuthority } from '../domains/queue/operationalAuthor
 import { PostgresAuditRepository } from '../postgres/auditRepository.js';
 import { PostgresCommercialRepository } from '../postgres/commercialRepository.js';
 import { PostgresDatabase } from '../postgres/database.js';
+import { assertActiveBranchCapacity } from '../postgres/branchCapacity.js';
 import { assertSeatCapacity, lockSeatCatalogue } from '../postgres/seatCapacity.js';
 import { lockNewPhone, requireNewPassword, requirePhone } from '../services/identityPolicy.js';
 import { loadStagingBootstrapConfig } from './stagingBootstrapConfig.js';
@@ -50,6 +51,7 @@ try {
       source: 'pilot',
     });
     await assertSeatCapacity(database, client, organizationId, 1);
+    await assertActiveBranchCapacity(database, client, organizationId, 1);
 
     const branch = await client.query<{ id: string }>(`
       INSERT INTO branches (organization_id, name, code, status, timezone, created_at, updated_at)

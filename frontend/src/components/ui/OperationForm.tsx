@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AdvancedModal } from './AdvancedModal';
 import { getErrorMessage, isMutationRecoveryError } from '../../api/errors';
 
-interface Props { className?: string; open: boolean; title: string; children: ReactNode; review: ReactNode; valid: boolean; busy: boolean; dirty: boolean; error?: unknown; retryAdvice?: string; reviewLabel?: string; confirmLabel: string; onConfirm: () => void; onClose: () => void }
+interface Props { className?: string; open: boolean; title: string; children: ReactNode; review: ReactNode; valid: boolean; busy: boolean; dirty: boolean; error?: unknown; retryAdvice?: string; onEditAfterRejection?: () => void; reviewLabel?: string; confirmLabel: string; onConfirm: () => void; onClose: () => void }
 /** One dialog, including discard/review states; no nested traps or mobile nav overlap. */
 export function OperationForm(props: Props) { return props.open ? <OpenOperationForm {...props} /> : null; }
-function OpenOperationForm({ className, title, children, review, valid, busy, dirty, error, retryAdvice = 'Retry keeps the original command key and values.', reviewLabel = 'Review', confirmLabel, onConfirm, onClose }: Props) {
+function OpenOperationForm({ className, title, children, review, valid, busy, dirty, error, onEditAfterRejection, retryAdvice = 'Retry keeps the original command key and values.', reviewLabel = 'Review', confirmLabel, onConfirm, onClose }: Props) {
   const [stage, setStage] = useState<'edit' | 'review' | 'discard'>('edit');
   const content = useRef<HTMLDivElement>(null);
   const submitted = useRef(false);
@@ -32,7 +32,7 @@ function OpenOperationForm({ className, title, children, review, valid, busy, di
         <button className="danger-button" onClick={onClose}>Discard changes</button>
       </> : <>
         <button className="quiet-button" disabled={busy} onClick={close}>Cancel</button>
-        {stage === 'review' && <button className="quiet-button" disabled={busy || Boolean(error)} onClick={() => setStage('edit')}>Back</button>}
+        {stage === 'review' && <button className="quiet-button" disabled={busy || (Boolean(error) && !onEditAfterRejection)} onClick={() => { onEditAfterRejection?.(); setStage('edit'); }}>Back</button>}
         <button className="action-link" disabled={!canSubmit} onClick={() => {
           if (!canSubmit || submitted.current) return;
           if (stage === 'edit') setStage('review');

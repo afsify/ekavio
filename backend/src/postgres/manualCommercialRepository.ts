@@ -1,4 +1,5 @@
 import type { PoolClient, QueryResultRow } from 'pg';
+import { assertActiveBranchCapacity } from './branchCapacity.js';
 import { assertSeatCapacity, lockOrganizationSeats, lockSeatCatalogue } from './seatCapacity.js';
 import { emailSchema, lockNewPhone, requirePhone } from '../services/identityPolicy.js';
 import type {
@@ -931,6 +932,7 @@ export class PostgresManualCommercialRepository implements ManualCommercialRepos
 
       await lockOrganizationSeats(client, organizationId);
       await assertSeatCapacity(this.database, client, organizationId);
+      await assertActiveBranchCapacity(this.database, client, organizationId, 0);
       const consumed = await client.query(`
         WITH redeemed_at AS (SELECT clock_timestamp() AS value)
         UPDATE commercial_owner_mailbox_challenges SET consumed_at = value

@@ -9,6 +9,7 @@ import { PostgresCommercialRepository } from '../postgres/commercialRepository.j
 import { createEntitlementService } from './entitlementService.js';
 import { normalizeEmail, requirePhone } from './identityPolicy.js';
 import { notifyOrganizationChange } from '../domains/notifications/service.js';
+import { assertActiveBranchCapacity } from '../postgres/branchCapacity.js';
 import { assertSeatCapacity } from '../postgres/seatCapacity.js';
 
 export interface RoleInput { name: string; description: string; permissions: Permission[]; version?: number; status?: 'active'|'archived' }
@@ -52,10 +53,12 @@ export class OrganizationAdministrationService {
     const result=await this.database.transaction(async(client)=>{
       await lockAdministration(client,c.userId,c.organizationId,'branches.manage');
       if(!(await client.query('SELECT 1 FROM pg_timezone_names WHERE name=$1',[input.timezone])).rowCount) throw new AppError('Choose a valid IANA timezone',400);
+      let allocatesActiveBranch=input.status==='active';
       if(id) {
         const old=(await client.query('SELECT * FROM branches WHERE id=$1 AND organization_id=$2',[id,c.organizationId])).rows[0];
         if(!old) throw new AppError('Branch not found',404);
         if(old.version!==input.version) throw new AppError('Branch changed; reload before saving',409);
+        allocatesActiveBranch=allocatesActiveBranch && old.status==='inactive';
         if(old.status==='active' && input.status==='inactive') {
           const usable=await client.query('SELECT 1 FROM branches WHERE organization_id=$1 AND status=\'active\' AND id<>$2 LIMIT 1',[c.organizationId,id]);
           if(!usable.rowCount) throw new AppError('The last active branch cannot be deactivated',409);
@@ -66,6 +69,7 @@ export class OrganizationAdministrationService {
           if(stranded.rowCount) throw new AppError('Reassign staff before deactivating their last usable branch',409);
         }
       }
+      if(allocatesActiveBranch) await assertActiveBranchCapacity(this.database,client,c.organizationId,1);
       let row;
       try {
         row=id ? (await client.query(`UPDATE branches SET name=$3,code=$4,timezone=$5,status=$6,version=version+1,updated_at=now() WHERE id=$1 AND organization_id=$2 RETURNING *`,[id,c.organizationId,input.name,input.code,input.timezone,input.status])).rows[0]
