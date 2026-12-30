@@ -1,15 +1,15 @@
-name: EkaVio V2 synthetic release regression
+name: EkaVio V2 patched dependency release regression
 
 on:
   push:
-    branches: [test/ekavio-v2-release-regression]
+    branches: [test/ekavio-v2-patched-release-regression]
 
 permissions:
   contents: read
 
 jobs:
   foundation:
-    if: github.repository == 'afsify/ekavio' && github.ref == 'refs/heads/test/ekavio-v2-release-regression'
+    if: github.repository == 'afsify/ekavio' && github.ref == 'refs/heads/test/ekavio-v2-patched-release-regression'
     timeout-minutes: 75
     # Temporary kernel compatibility pin for legacy Mongo parity (SERVER-121912).
     # Failed ubuntu24/20261018.339 uses 7.0.0-1017-azure; ubuntu22/20261012.322
