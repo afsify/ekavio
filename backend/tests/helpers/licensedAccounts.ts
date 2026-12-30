@@ -10,7 +10,7 @@ export async function licenseTestOrganization(database: PostgresDatabase, organi
     await lockSeatCatalogue(client, true);
     await lockOrganizationSeats(client, organizationId);
     const plan = (await client.query("INSERT INTO plans(key,name,description,status,available,version,created_at,updated_at) VALUES ('qa-licensed','QA licensed','Synthetic only','active',false,1,now(),now()) ON CONFLICT(key) DO UPDATE SET name=excluded.name RETURNING id")).rows[0].id;
-    await client.query("INSERT INTO plan_limits(plan_id,limit_key,value) VALUES ($1,'staff',100) ON CONFLICT(plan_id,limit_key) DO NOTHING",[plan]);
+    await client.query("INSERT INTO plan_limits(plan_id,limit_key,value) VALUES ($1,'staff',100),($1,'branches',100) ON CONFLICT(plan_id,limit_key) DO NOTHING",[plan]);
     await client.query("INSERT INTO subscriptions(organization_id,plan_id,status,source,starts_at,current_period_ends_at,created_at,updated_at) VALUES ($1,$2,'active','pilot',now()-interval '1 day',now()+interval '30 days',now(),now()) ON CONFLICT(organization_id) DO UPDATE SET plan_id=excluded.plan_id,status=excluded.status,starts_at=excluded.starts_at,current_period_ends_at=excluded.current_period_ends_at",[organizationId,plan]);
     await assertSeatCapacity(database,client,organizationId);
   });
@@ -25,7 +25,7 @@ export class LicensedTestAccounts extends PostgresAccountRepository {
       await lockSeatCatalogue(client, true);
       await lockNewPhone(client, input.phone);
       const plan = (await client.query("INSERT INTO plans(key,name,description,status,available,version,created_at,updated_at) VALUES ('qa-licensed','QA licensed','Synthetic only','active',true,1,now(),now()) ON CONFLICT(key) DO UPDATE SET name=excluded.name RETURNING id")).rows[0].id;
-      await client.query("INSERT INTO plan_limits(plan_id,limit_key,value) VALUES ($1,'staff',100) ON CONFLICT(plan_id,limit_key) DO NOTHING",[plan]);
+      await client.query("INSERT INTO plan_limits(plan_id,limit_key,value) VALUES ($1,'staff',100),($1,'branches',100) ON CONFLICT(plan_id,limit_key) DO NOTHING",[plan]);
       const organization = (await client.query("INSERT INTO organizations(name,type,theme_mode,theme_primary_color,created_at,updated_at,legacy_mongo_id) VALUES ($1,$2,'light','#4F46E5',now(),now(),$3) RETURNING id,name,type",[input.orgName,input.orgType,generateLegacyMongoOrganizationId()])).rows[0];
       await client.query("INSERT INTO subscriptions(organization_id,plan_id,status,source,starts_at,current_period_ends_at,created_at,updated_at) VALUES ($1,$2,'active','pilot',now()-interval '1 day',now()+interval '30 days',now(),now())",[organization.id,plan]);
       await lockOrganizationSeats(client,organization.id);
