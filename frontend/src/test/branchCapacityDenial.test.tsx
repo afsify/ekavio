@@ -34,8 +34,8 @@ async function setup() {
 
 function submit() {
   const dialog = within(screen.getByRole('dialog'));
-  fireEvent.click(dialog.getByRole('button', { name: 'Review', exact: true }));
-  fireEvent.click(dialog.getByRole('button', { name: 'Save changes', exact: true }));
+  fireEvent.click(dialog.getByRole('button', { name: /^Review$/ }));
+  fireEvent.click(dialog.getByRole('button', { name: /^Save changes$/ }));
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -50,7 +50,7 @@ it.each([full, unavailable])('preserves reactivation intent after %s', async mes
   submit();
   expect((await dialog.findByRole('alert')).textContent).toContain(message);
   expect(success).not.toHaveBeenCalled();
-  fireEvent.click(dialog.getByRole('button', { name: 'Back', exact: true }));
+  fireEvent.click(dialog.getByRole('button', { name: /^Back$/ }));
   expect((dialog.getByLabelText('Branch name') as HTMLInputElement).value).toBe('Edited synthetic branch');
   expect((dialog.getByRole('checkbox', { name: 'Active branch' }) as HTMLInputElement).checked).toBe(true);
   expect(dialog.queryByRole('alert')).toBeNull();
@@ -59,7 +59,7 @@ it.each([full, unavailable])('preserves reactivation intent after %s', async mes
   expect((await dialog.findByRole('alert')).textContent).toContain(stale);
   const payload = { name: 'Edited synthetic branch', code: branch.code, timezone: branch.timezone, status: 'active', version: 7 };
   expect(write.mock.calls).toEqual([['/branches/synthetic-branch', payload], ['/branches/synthetic-branch', payload]]);
-  expect((dialog.getByRole('button', { name: 'Back', exact: true }) as HTMLButtonElement).disabled).toBe(true);
+  expect((dialog.getByRole('button', { name: /^Back$/ }) as HTMLButtonElement).disabled).toBe(true);
   expect(success).not.toHaveBeenCalled();
 });
 
@@ -72,7 +72,7 @@ it('keeps a denied creation draft editable without false success', async () => {
   fireEvent.change(dialog.getByLabelText('Branch code'), { target: { value: 'new-synthetic' } });
   submit();
   expect((await dialog.findByRole('alert')).textContent).toContain(full);
-  fireEvent.click(dialog.getByRole('button', { name: 'Back', exact: true }));
+  fireEvent.click(dialog.getByRole('button', { name: /^Back$/ }));
   expect((dialog.getByLabelText('Branch code') as HTMLInputElement).value).toBe('new-synthetic');
   fireEvent.click(dialog.getByRole('checkbox', { name: 'Active branch' }));
   expect(write).toHaveBeenCalledTimes(1);
