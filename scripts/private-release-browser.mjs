@@ -262,7 +262,7 @@ async function ownerEnrollment(page, browser, http, operator) {
         () => setup.getByRole('button', { name: 'Send setup link' }).click());
       recordStatus(response.status());
       assert.equal(response.status(), 202);
-      await expect(setup.getByRole('status').filter({ hasText: 'Check your inbox' })).toBeVisible();
+      await expect(setup.getByRole('status').filter({ hasText: "If this invitation is eligible and email delivery is enabled, check the approved mailbox and spam folder for the setup link. Wait at least one minute before trying again." })).toBeVisible();
     });
     const purpose = 'commercial_owner_setup';
     const message = await checkpoint('owner-mailbox-delivery', (recordStatus) => mailboxMessage(email, purpose, recordStatus));
