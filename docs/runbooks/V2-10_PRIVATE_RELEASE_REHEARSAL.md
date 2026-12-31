@@ -10,8 +10,8 @@ data, changes to provider settings, backup operations, or a dispatch.
    it only under separate approval. GitHub requires the dispatch workflow on
    the default branch. Its checkout is the reviewed workflow revision. The
    application checkout always uses
-   `2b1b99b75973bd0a060cf2f1a70d9e2352187e10`, tree
-   `498ad2e2562a523445814d9348eba85c1337e66d`.
+   `7284e6a384b8dad133074d5c9aeef4c3d3fde3f4`, tree
+   `bfa55a6d51f3ac477e7e339921e0a4b7a28dc065`.
 2. Confirm the repository remains public and the job uses the standard
    `ubuntu-24.04` x64 label. Standard public-repository runner compute is free.
    The workflow uploads no artifacts and writes no caches. If the repository
