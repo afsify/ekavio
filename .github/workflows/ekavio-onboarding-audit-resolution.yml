@@ -1,0 +1,109 @@
+name: EkaVio onboarding dependency lock resolution
+on:
+  push:
+    branches: [test/ekavio-onboarding-audit-resolution]
+    paths: [.github/workflows/ekavio-onboarding-audit-resolution.yml, backend/package.json, frontend/package.json]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    if: github.repository == 'afsify/ekavio' && github.ref == 'refs/heads/test/ekavio-onboarding-audit-resolution' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact parent and inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 210d508416a8aa9f6ccfaabe29dd506f11a4e8a3
+          test "$(git rev-parse 'HEAD^^{tree}')" = 88d66399ae378e1d899593cb56085fe7d02b71b3
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/ekavio-onboarding-audit-resolution.yml backend/package.json frontend/package.json)"
+          test "$(git rev-parse HEAD^:backend/package.json)" = 2fca9c0b2dc8b2e15babb74499192b153c78ce54
+          test "$(git rev-parse HEAD^:backend/package-lock.json)" = 35e5997b022fdefa4200e29de2a7bd56d92b16ce
+          test "$(git rev-parse HEAD^:frontend/package.json)" = 2887b7c99e275c56b943315c80dccd10a36c70e5
+          test "$(git rev-parse HEAD^:frontend/package-lock.json)" = a51458e1f071ef6bb5e6bee01ada2046f03edc25
+          test "$(git hash-object --no-filters backend/package.json)" = 74fcf62eb1c32b1db71fc1414313e37ca976f9bc
+          test "$(git hash-object --no-filters backend/package-lock.json)" = 35e5997b022fdefa4200e29de2a7bd56d92b16ce
+          test "$(git hash-object --no-filters frontend/package.json)" = 2644e4cae090f94ba1f8910a40ea2a6eab14944e
+          test "$(git hash-object --no-filters frontend/package-lock.json)" = a51458e1f071ef6bb5e6bee01ada2046f03edc25
+          test "$(git hash-object --no-filters backend/tests/manualCommercial.integration.ts)" = 27b2728725fc1d831a9742b25f8db01117951a51
+          test "$(git hash-object --no-filters .github/workflows/onboarding-branch-capacity-synthetic.yml)" = ecbfc544d6dad11f8c73bc4e4a6c3fa8322a6056
+      - name: Resolve and audit both complete lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
+            node:20.20.2-alpine3.23@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 \
+            sh -ec '
+              test "$(node -v)" = v20.20.2
+              unset NODE_ENV
+              export npm_config_registry=https://registry.npmjs.org/
+              failed=0
+              for package in backend frontend; do
+                (
+                  set -e
+                  cd "$package"
+                  test ! -e node_modules || exit 1
+                  npm install --package-lock-only --ignore-scripts --no-audit --no-fund --include=dev --include=optional --include=peer || exit 1
+                  test ! -e node_modules || exit 1
+                  node -e "const l=require(process.cwd()+\"/package-lock.json\"); for (const [name,p] of Object.entries(l.packages)) { if (!p.resolved) continue; if (name === \"node_modules/deepmerge\" && p.link === true && p.resolved === \"vendor/deepmerge-build\") continue; const u=new URL(p.resolved); if (u.origin !== \"https://registry.npmjs.org\" || u.username || u.password || u.search || u.hash || !/^sha512-/.test(p.integrity ?? \"\")) process.exit(1); }" || exit 1
+                  node -e "const p=require(process.cwd()+\"/package-lock.json\").packages; for(const name of [\"glob\",\"ws\"]) { const found=Object.entries(p).filter(([k])=>k.endsWith(\"/node_modules/\"+name)||k===\"node_modules/\"+name); if(!found.length||found.some(([,v])=>v.version!==(name===\"glob\"?\"15.0.14\":\"8.23.4\"))) process.exit(1); }" || exit 1
+                  audit=0
+                  npm audit --include=dev --include=optional --include=peer --audit-level=low --json > "/tmp/$package-audit.json" || audit=$?
+                  node -e "const a=require(process.argv[1]); if (!a.metadata?.vulnerabilities) process.exit(1); console.log(process.argv[2], JSON.stringify(a.metadata.vulnerabilities)); if(a.metadata.vulnerabilities.total!==0) process.exitCode=1; for (const [name,v] of Object.entries(a.vulnerabilities ?? {})) console.log(JSON.stringify({name,severity:v.severity,range:v.range,via:v.via.map(x=>typeof x===\"string\"?x:{name:x.name,title:x.title,url:x.url,range:x.range}),fixAvailable:v.fixAvailable})); const l=require(process.cwd()+\"/package-lock.json\"); for(const [name,p] of Object.entries(l.packages)) if([\"glob\",\"minimatch\",\"ws\",\"js-yaml\",\"mongoose\"].includes(name.split(\"/\").at(-1))) console.log(JSON.stringify({name,version:p.version}))" "/tmp/$package-audit.json" "$package" || exit 1
+                  exit "$audit"
+                ) || failed=1
+              done
+              exit "$failed"
+            '
+      - name: Report lockfile patch only after passing audits
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git ls-files --others --exclude-standard)"
+          test "$(git diff --name-only)" = "$(printf '%s\n' backend/package-lock.json frontend/package-lock.json)"
+          git diff --check
+          for package in backend frontend; do
+            git show "HEAD:$package/package-lock.json" > "$RUNNER_TEMP/$package-lock-before.json"
+            docker run --rm -v "$GITHUB_WORKSPACE:/workspace:ro" -v "$RUNNER_TEMP:/receipts:ro" -w /workspace \
+              node:20.20.2-alpine3.23@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 \
+              node -e '
+                const fs=require("node:fs");
+                const [pkg]=process.argv.slice(1);
+                const before=JSON.parse(fs.readFileSync("/receipts/"+pkg+"-lock-before.json","utf8")).packages;
+                const after=JSON.parse(fs.readFileSync("/workspace/"+pkg+"/package-lock.json","utf8")).packages;
+                const allowed=new Set(["glob","ws","minimatch","@isaacs/nonrecursive-glob-match","brace-expansion","balanced-match","path-scurry"]);
+                const canonical=v=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):Array.isArray(v)?v.map(canonical):v;
+                for(const key of new Set([...Object.keys(before),...Object.keys(after)])) {
+                  if(JSON.stringify(canonical(before[key]))===JSON.stringify(canonical(after[key]))) continue;
+                  const leaf=key.split("node_modules/").at(-1);
+                  if(!allowed.has(leaf)) throw Error("Unexpected lockfile package delta: "+key);
+                }
+                for(const [key,v] of Object.entries(after)) {
+                  if(key.split("/").at(-1)!=="glob") continue;
+                  let dir=key, dep;
+                  while(dir) {
+                    dep=after[dir+"/node_modules/minimatch"];
+                    if(dep) break;
+                    const cut=dir.lastIndexOf("/node_modules/");
+                    dir=cut<0?"":dir.slice(0,cut);
+                  }
+                  dep??=after["node_modules/minimatch"];
+                  if(dep?.version!=="11.0.26") throw Error("Glob requires patched minimatch 11.0.26");
+                }
+              ' "$package"
+          done
+          git diff --no-ext-diff --no-textconv --binary -- backend/package-lock.json frontend/package-lock.json > "$RUNNER_TEMP/lockfiles.patch"
+          test "$(wc -c < "$RUNNER_TEMP/lockfiles.patch")" -le 131072
+          for file in backend/package-lock.json frontend/package-lock.json; do
+            sha256sum "$file"
+            git hash-object --no-filters "$file"
+          done
+          sha256sum "$RUNNER_TEMP/lockfiles.patch"
+          echo 'BEGIN LOCKFILE PATCH BASE64'
+          base64 -w 120 "$RUNNER_TEMP/lockfiles.patch"
+          echo 'END LOCKFILE PATCH BASE64'
