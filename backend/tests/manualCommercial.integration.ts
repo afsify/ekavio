@@ -845,6 +845,100 @@ test('V2-06B5B agreement, payment, onboarding, and atomic provisioning', async (
     await service.inspectMailbox(mailbox);
   });
 
+  await context.test('missing and zero branch grants roll back owner onboarding; restoring the grant permits one Main branch', async () => {
+    const invitation = await settledHandoff({ email: `${randomUUID()}@example.invalid` });
+    const proof = await requestMailbox(invitation.handoff);
+    const grant = (await database.query<{ plan_id: string; value: number }>(`
+      SELECT l.plan_id, l.value FROM plan_limits l JOIN plans p ON p.id=l.plan_id
+      WHERE p.key='pilot-core' AND l.limit_key='branches'
+    `)).rows[0];
+    assert.ok(grant);
+    assert.equal(grant.value, 1);
+
+    const provisioningState = async () => ({
+      counts: await tableCounts(),
+      related: (await database.query(`
+        SELECT
+          (SELECT count(*) FROM membership_branch_assignments)::text AS assignments,
+          (SELECT count(*) FROM organization_billing_profiles)::text AS profiles,
+          (SELECT count(*) FROM subscription_add_ons)::text AS add_ons,
+          (SELECT count(*) FROM commercial_access_request_events)::text AS request_events,
+          (SELECT count(*) FROM commercial_activation_events)::text AS activation_events
+      `)).rows[0],
+      enrollment: (await database.query(`
+        SELECT r.status AS request_status, a.status AS agreement_status,
+          a.organization_id, a.activated_at, i.consumed_at AS invitation_consumed_at,
+          i.consumed_user_id, i.consumed_organization_id,
+          c.consumed_at AS proof_consumed_at, c.revoked_at AS proof_revoked_at
+        FROM commercial_agreements a
+        JOIN commercial_access_requests r ON r.id=a.access_request_id
+        JOIN commercial_onboarding_invitations i ON i.agreement_id=a.id
+        JOIN commercial_owner_mailbox_challenges c ON c.invitation_id=i.id
+        WHERE a.id=$1 AND i.id=$2 AND c.secret_hash=$3
+      `, [invitation.agreementId, invitation.invitationId, sha256(proof)])).rows[0],
+    });
+    const before = await provisioningState();
+    assert.ok(before.enrollment);
+    assert.deepEqual(before.enrollment, {
+      request_status: 'approved', agreement_status: 'onboarding_pending',
+      organization_id: null, activated_at: null, invitation_consumed_at: null,
+      consumed_user_id: null, consumed_organization_id: null,
+      proof_consumed_at: null, proof_revoked_at: null,
+    });
+    const denied = { message: 'Organization branch capacity is not available', statusCode: 409 };
+    const complete = () => service.completeOnboarding(proof, 'synthetic-password', 'Asia/Kolkata');
+
+    // Modify only this disposable integration database's canonical test grant.
+    // Restore the exact original row even if an assertion fails.
+    try {
+      const removed = await database.query(
+        "DELETE FROM plan_limits WHERE plan_id=$1 AND limit_key='branches'", [grant.plan_id],
+      );
+      assert.equal(removed.rowCount, 1);
+      await assert.rejects(complete(), denied);
+      assert.deepEqual(await provisioningState(), before);
+      await service.inspectMailbox(proof);
+
+      await database.query(
+        "INSERT INTO plan_limits(plan_id,limit_key,value) VALUES($1,'branches',0)", [grant.plan_id],
+      );
+      await assert.rejects(complete(), denied);
+      assert.deepEqual(await provisioningState(), before);
+      await service.inspectMailbox(proof);
+    } finally {
+      await database.query(`
+        INSERT INTO plan_limits(plan_id,limit_key,value) VALUES($1,'branches',$2)
+        ON CONFLICT (plan_id,limit_key) DO UPDATE SET value=excluded.value
+      `, [grant.plan_id, grant.value]);
+    }
+    assert.deepEqual((await database.query(
+      "SELECT plan_id,value FROM plan_limits WHERE plan_id=$1 AND limit_key='branches'", [grant.plan_id],
+    )).rows, [grant]);
+
+    await complete();
+    const activated = await service.getAgreement(invitation.requestId, operatorId);
+    assert.equal(activated.agreement.status, 'activated');
+    const organizationId = activated.agreement.organizationId;
+    assert.ok(organizationId);
+    const owned = (await database.query(`
+      SELECT
+        (SELECT count(*) FROM branches WHERE organization_id=$1)::int AS branches,
+        (SELECT count(*) FROM branches WHERE organization_id=$1 AND name='Main' AND code='main' AND status='active')::int AS main,
+        (SELECT count(*) FROM memberships WHERE organization_id=$1 AND role='owner' AND status='active')::int AS owners,
+        (SELECT count(*) FROM membership_branch_assignments a JOIN memberships m ON m.id=a.membership_id
+          JOIN branches b ON b.id=a.branch_id WHERE a.organization_id=$1 AND m.organization_id=$1 AND b.organization_id=$1
+          AND m.role='owner' AND m.status='active' AND b.code='main' AND b.status='active')::int AS owner_assignments
+    `, [organizationId])).rows[0];
+    assert.deepEqual(owned, { branches: 1, main: 1, owners: 1, owner_assignments: 1 });
+    const after = await provisioningState();
+    assert.ok(after.enrollment?.invitation_consumed_at);
+    assert.ok(after.enrollment?.proof_consumed_at);
+    assert.equal(after.enrollment?.organization_id, organizationId);
+    assert.equal(after.enrollment?.request_status, 'activated');
+    await assert.rejects(complete(), /invalid, expired, used, or revoked/);
+    assert.deepEqual(await provisioningState(), after);
+  });
+
   await context.test('proof expiry during final provisioning rolls back the enrollment', async () => {
     const invitation = await settledHandoff();
     const proof = await requestMailbox(invitation.handoff);

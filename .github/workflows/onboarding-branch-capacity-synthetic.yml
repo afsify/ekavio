@@ -1,0 +1,33 @@
+name: EkaVio synthetic owner onboarding branch capacity
+on:
+  push:
+    branches: [test/ekavio-onboarding-branch-capacity]
+    paths:
+      - backend/tests/manualCommercial.integration.ts
+      - .github/workflows/onboarding-branch-capacity-synthetic.yml
+permissions:
+  contents: read
+jobs:
+  onboarding:
+    if: github.repository == 'afsify/ekavio' && github.ref == 'refs/heads/test/ekavio-onboarding-branch-capacity' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17.11-alpine3.23@sha256:9ae4e8f8d0284836a505f0b2e825144e32e20499856e7dc5f7b99e19d10eedd6
+        env:
+          POSTGRES_USER: synthetic_ci
+          POSTGRES_PASSWORD: throwaway-local-ci
+        ports: ['127.0.0.1:5432:5432']
+        options: --health-cmd "pg_isready -U synthetic_ci" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Backend audit, typecheck and synthetic onboarding regression
+        run: |
+          docker run --rm --network host -v "$GITHUB_WORKSPACE/backend:/workspace" -w /workspace \
+            -e EMAIL_TRANSPORT=disabled \
+            -e POSTGRES_TEST_URL=postgresql://synthetic_ci:throwaway-local-ci@127.0.0.1:5432/postgres \
+            node:20.20.2-alpine3.23@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 \
+            sh -ec 'test "$(node -v)" = v20.20.2; npm ci --ignore-scripts --no-audit --no-fund; npm audit; npm run typecheck; npm run test:manual-commercial'
