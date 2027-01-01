@@ -1,0 +1,83 @@
+name: EkaVio purchasing calendar fixture synthetic qualification
+on:
+  push:
+    branches: [test/ekavio-purchasing-calendar-fixture]
+    paths: [.github/workflows/purchasing-calendar-synthetic.yml, backend/tests/purchasing.integration.ts]
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.repository == 'afsify/ekavio' && github.ref == 'refs/heads/test/ekavio-purchasing-calendar-fixture' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:17.11-alpine3.23@sha256:9ae4e8f8d0284836a505f0b2e825144e32e20499856e7dc5f7b99e19d10eedd6
+        env:
+          POSTGRES_USER: synthetic_ci
+          POSTGRES_PASSWORD: throwaway-local-ci
+        ports: ['127.0.0.1:5432:5432']
+        options: --health-cmd "pg_isready -U synthetic_ci" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact inputs and lockfile scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = d48168560467deebbc1e12a51af172b1a57e2214
+          test "$(git rev-parse 'HEAD^^{tree}')" = fb5b1b1e178b50a34a47701fc4376f7adad71ea5
+          test "$(git diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/purchasing-calendar-synthetic.yml backend/tests/purchasing.integration.ts)"
+          test "$(git hash-object --no-filters backend/package.json)" = 74fcf62eb1c32b1db71fc1414313e37ca976f9bc
+          test "$(git hash-object --no-filters frontend/package.json)" = 2644e4cae090f94ba1f8910a40ea2a6eab14944e
+          test "$(git rev-parse HEAD^:backend/package-lock.json)" = c7e7f03823dee69905cb68f3c42d3fccebd20c43
+          test "$(git rev-parse HEAD^:frontend/package-lock.json)" = 1a4143d5f2a57206d1fde7f93d60ddd741cf53e4
+          test "$(git hash-object --no-filters backend/package-lock.json)" = c7e7f03823dee69905cb68f3c42d3fccebd20c43
+          test "$(git hash-object --no-filters frontend/package-lock.json)" = 1a4143d5f2a57206d1fde7f93d60ddd741cf53e4
+          printf '%s\n' '0de1965eb2b0ed0e82a63bb31a38d9293a542589dd9d8f055a1de22a42563f51  backend/package-lock.json' 'e851562e19a06c95147ad57a58495909a930c2871b09ef24fcd0aec31a7b48bf  frontend/package-lock.json' | sha256sum --check
+          test "$(git hash-object --no-filters backend/tests/manualCommercial.integration.ts)" = 27b2728725fc1d831a9742b25f8db01117951a51
+          test "$(git rev-parse HEAD^:backend/tests/purchasing.integration.ts)" = 0cb3e68dc5751533bfda39ecd8ad07ce840406ba
+          test "$(git hash-object --no-filters backend/tests/purchasing.integration.ts)" = a4fb6ca487ae3ff0569d119304d77c33998d6394
+          test "$(git hash-object --no-filters .github/workflows/crm-calendar-synthetic.yml)" = 4e75f6c65bb5ca1addf182429a4cf97f1ea1aafa
+          test "$(git hash-object --no-filters backend/tests/crm.integration.ts)" = a50a7aeccfda8f35a0d72e2340d08b044df21d25
+          test "$(git hash-object --no-filters .github/workflows/v2-post-advisory-release-regression.yml)" = 11db6feee71f828ba9cdf68e9d8340896dc1f466
+          test "$(git hash-object --no-filters .github/workflows/onboarding-branch-capacity-synthetic.yml)" = ecbfc544d6dad11f8c73bc4e4a6c3fa8322a6056
+          test "$(git hash-object --no-filters .github/workflows/ekavio-onboarding-audit-resolution.yml)" = 09b2d25b8004bd6e4a6299cdc8e55edec8d226be
+          git diff --check HEAD^ HEAD
+      - name: Locked dependency installs, zero audits and typechecks
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
+            node:20.20.2-alpine3.23@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 \
+            sh -ec '
+              test "$(node -v)" = v20.20.2
+              unset NODE_ENV
+              export npm_config_registry=https://registry.npmjs.org/
+              for package in backend frontend; do
+                (
+                  cd "$package"
+                  test ! -e node_modules
+                  npm ci --ignore-scripts --no-audit --no-fund --include=dev --include=optional --include=peer
+                  node -e "const glob=require(\"glob/package.json\"); const ws=require(\"ws/package.json\"); if(glob.version!==\"15.0.14\"||ws.version!==\"8.23.4\")process.exit(1); console.log(\"Installed patched versions\",glob.version,ws.version)"
+                  audit=0
+                  npm audit --include=dev --include=optional --include=peer --audit-level=low --json > "/tmp/$package-audit.json" || audit=$?
+                  node -e "const a=require(process.argv[1]); console.log(process.argv[2],JSON.stringify(a.metadata?.vulnerabilities)); for(const [name,v] of Object.entries(a.vulnerabilities??{})) console.log(JSON.stringify({name,severity:v.severity,range:v.range})); if(a.metadata?.vulnerabilities?.total!==0) process.exit(1)" "/tmp/$package-audit.json" "$package"
+                  test "$audit" = 0
+                  npm run typecheck
+                )
+              done
+            '
+          test -z "$(git diff --name-only)"
+      - name: Real disposable PostgreSQL purchasing integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network host -v "$GITHUB_WORKSPACE/backend:/workspace" -w /workspace \
+            -e EMAIL_TRANSPORT=disabled \
+            -e POSTGRES_TEST_URL=postgresql://synthetic_ci:throwaway-local-ci@127.0.0.1:5432/postgres \
+            node:20.20.2-alpine3.23@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 \
+            sh -ec 'test "$(node -v)" = v20.20.2; npm run test:purchasing'
+          test -z "$(git diff --name-only)"
