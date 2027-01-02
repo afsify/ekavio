@@ -1,0 +1,72 @@
+name: EkaVio private post-advisory production artifact rehearsal
+on:
+  push:
+    branches: [test/ekavio-private-rehearsal-post-advisory]
+    paths:
+      - .github/workflows/private-release-post-advisory-rehearsal.yml
+      - scripts/private-release-rehearsal.sh
+      - scripts/private-release-browser.mjs
+permissions:
+  contents: read
+concurrency:
+  group: ekavio-private-post-advisory-rehearsal
+  cancel-in-progress: false
+jobs:
+  rehearsal:
+    if: github.repository == 'afsify/ekavio' && github.ref == 'refs/heads/test/ekavio-private-rehearsal-post-advisory' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out reviewed isolated rehearsal tooling
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: harness
+
+      - name: Check out the exact qualified application
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e9eabb5f5315e6aa7b69984ce0e89776e797e34b
+          persist-credentials: false
+          path: application
+
+      - name: Verify reviewed harness scope and exact qualified application
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/test/ekavio-private-rehearsal-post-advisory
+          test "$(git -C harness rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C harness rev-parse HEAD^)" = e9eabb5f5315e6aa7b69984ce0e89776e797e34b
+          test "$(git -C harness rev-parse 'HEAD^^{tree}')" = 99b636b0735ca7911b423b18311d689ab5c32dec
+          test "$(git -C harness diff --name-only HEAD^ HEAD)" = "$(printf '%s\n' .github/workflows/private-release-post-advisory-rehearsal.yml scripts/private-release-browser.mjs scripts/private-release-rehearsal.sh)"
+          test -z "$(git -C harness status --porcelain)"
+          test "$(git -C application rev-parse HEAD)" = e9eabb5f5315e6aa7b69984ce0e89776e797e34b
+          test "$(git -C application rev-parse 'HEAD^{tree}')" = 99b636b0735ca7911b423b18311d689ab5c32dec
+          test -z "$(git -C application status --porcelain)"
+          test "$(git hash-object --no-filters harness/scripts/private-release-runtime.sh)" = 8b3fb8c7f7a429288fbdd3eff973b87f32d8bb91
+          test "$(git hash-object --no-filters harness/scripts/private-release-egress.mjs)" = eb39e6b2e4c946d1b4fe4ef2c49cd85f04f32ee8
+          test "$(git hash-object --no-filters harness/scripts/private-release-bootstrap-check.mjs)" = 9ad7388b176fb2e34838017a29f6d6d0f9ad9c8e
+          test "$(git hash-object --no-filters harness/scripts/private-release-contracts.mjs)" = f7d0d2d13b1345f97f9e09f95675e09d2998d02d
+          test "$(git hash-object --no-filters harness/scripts/private-release-browser.mjs)" = cbf2d14d3f18e247b00ae1a1c93fb81f37cc9aea
+          test "$(git hash-object --no-filters harness/scripts/private-release-rehearsal.sh)" = c09dd89cc550ce48707d222a5d7e1b9921099400
+          test "$(git hash-object --no-filters application/scripts/maintenance-gate-docker-check.mjs)" = e7770548b88a6fde63ed5f8da837c2b05a86aab3
+          test "$(git hash-object --no-filters application/backend/Dockerfile)" = 6e3d99e770b969459dc25844235c934e30220933
+          test "$(git hash-object --no-filters application/backend/package.json)" = 74fcf62eb1c32b1db71fc1414313e37ca976f9bc
+          test "$(git hash-object --no-filters application/frontend/package.json)" = 2644e4cae090f94ba1f8910a40ea2a6eab14944e
+          test "$(git hash-object --no-filters application/backend/package-lock.json)" = c7e7f03823dee69905cb68f3c42d3fccebd20c43
+          test "$(git hash-object --no-filters application/frontend/package-lock.json)" = 1a4143d5f2a57206d1fde7f93d60ddd741cf53e4
+          test "$(git hash-object --no-filters application/backend/tests/manualCommercial.integration.ts)" = 27b2728725fc1d831a9742b25f8db01117951a51
+          test "$(git hash-object --no-filters application/backend/tests/crm.integration.ts)" = a50a7aeccfda8f35a0d72e2340d08b044df21d25
+          test "$(git hash-object --no-filters application/backend/tests/purchasing.integration.ts)" = a4fb6ca487ae3ff0569d119304d77c33998d6394
+          test "$(git hash-object --no-filters application/.github/workflows/v2-calendar-corrected-release-regression.yml)" = b98c2ec8b232647aa95cc2e7c856f1fda2104485
+          test "$(git hash-object --no-filters application/.github/workflows/v2-calendar-release-tail.yml)" = 6644952f35dff9b02a6df1085417db58e88b9eb0
+          printf '%s\n' '0de1965eb2b0ed0e82a63bb31a38d9293a542589dd9d8f055a1de22a42563f51  application/backend/package-lock.json' 'e851562e19a06c95147ad57a58495909a930c2871b09ef24fcd0aec31a7b48bf  application/frontend/package-lock.json' | sha256sum --check
+          git -C harness diff --check HEAD^ HEAD
+
+      - name: Rehearse the exact synthetic production artifact
+        env:
+          REVIEWED_HARNESS_SHA: ${{ github.sha }}
+        run: bash harness/scripts/private-release-rehearsal.sh application

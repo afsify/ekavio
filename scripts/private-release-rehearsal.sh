@@ -3,8 +3,8 @@ set -euo pipefail
 umask 077
 export LC_ALL=C
 
-release=2b1b99b75973bd0a060cf2f1a70d9e2352187e10
-tree=498ad2e2562a523445814d9348eba85c1337e66d
+release=e9eabb5f5315e6aa7b69984ce0e89776e797e34b
+tree=99b636b0735ca7911b423b18311d689ab5c32dec
 digest=24f70e0fb0514e58774ec33a5161d60ac2f834435678d648d21a030d039ebbb8
 pg_image=postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
 mail_image=axllent/mailpit:v1.27.8@sha256:6abc8e633df15eaf785cfcf38bae48e66f64beecdc03121e249d0f9ec15f0707
@@ -22,7 +22,7 @@ trap 'finish_rehearsal "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
-[[ "${GITHUB_REPOSITORY:-}" == afsify/ekavio && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]
+[[ "${GITHUB_REPOSITORY:-}" == afsify/ekavio && "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/test/ekavio-private-rehearsal-post-advisory ]]
 [[ "$(uname -m)" == x86_64 && -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}" ]]
 [[ "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]]
 [[ "$(docker info --format '{{.OSType}}')" == linux ]]
