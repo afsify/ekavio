@@ -1,0 +1,110 @@
+name: EkaVio V2 calendar release tail qualification
+on:
+  push:
+    branches: [test/ekavio-v2-calendar-release-tail]
+    paths: [.github/workflows/v2-calendar-release-tail.yml]
+permissions:
+  contents: read
+jobs:
+  tail:
+    if: github.repository == 'afsify/ekavio' && github.ref == 'refs/heads/test/ekavio-v2-calendar-release-tail' && github.event.repository.private == false
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify exact full-run source and uncompleted tail scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 696c02e879b3481b17fc14617fb925a4ed725842
+          test "$(git rev-parse 'HEAD^^{tree}')" = 2789ee28665831d4585771aa2eef6eabc5e3bcbf
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/v2-calendar-release-tail.yml"
+          test "$(git hash-object --no-filters backend/package.json)" = 74fcf62eb1c32b1db71fc1414313e37ca976f9bc
+          test "$(git hash-object --no-filters frontend/package.json)" = 2644e4cae090f94ba1f8910a40ea2a6eab14944e
+          test "$(git hash-object --no-filters backend/package-lock.json)" = c7e7f03823dee69905cb68f3c42d3fccebd20c43
+          test "$(git hash-object --no-filters frontend/package-lock.json)" = 1a4143d5f2a57206d1fde7f93d60ddd741cf53e4
+          test "$(git hash-object --no-filters backend/tests/crm.integration.ts)" = a50a7aeccfda8f35a0d72e2340d08b044df21d25
+          test "$(git hash-object --no-filters backend/tests/purchasing.integration.ts)" = a4fb6ca487ae3ff0569d119304d77c33998d6394
+          test "$(git hash-object --no-filters backend/tests/manualCommercial.integration.ts)" = 27b2728725fc1d831a9742b25f8db01117951a51
+          test "$(git hash-object --no-filters .github/workflows/v2-calendar-corrected-release-regression.yml)" = b98c2ec8b232647aa95cc2e7c856f1fda2104485
+          test "$(git hash-object --no-filters frontend/playwright.polish-visual.config.ts)" = ad7f02b39b2bd15ce1f4dcbd19f85443a4038a08
+          test "$(git hash-object --no-filters frontend/playwright.config.ts)" = 56f2384edad9bbe5196520350080d4e127829a91
+          test "$(git hash-object --no-filters frontend/e2e-polish-visual/account.spec.ts)" = 3d3218a5553d86074b54c7a774277cc0a46e5f8e
+          test "$(git hash-object --no-filters frontend/e2e/fixtures.ts)" = c73e3da41d012992e2e4c26fb2d9ccc37dc39b2c
+          test "$(git hash-object --no-filters docker-compose.yml)" = 011b3c54334d81234b9ff1c598e1aee37924a2dd
+          printf '%s\n' '0de1965eb2b0ed0e82a63bb31a38d9293a542589dd9d8f055a1de22a42563f51  backend/package-lock.json' 'e851562e19a06c95147ad57a58495909a930c2871b09ef24fcd0aec31a7b48bf  frontend/package-lock.json' | sha256sum --check
+          git diff --check HEAD^ HEAD
+
+      - name: Set up Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '20.20.2'
+          package-manager-cache: false
+
+      - name: Verify Node.js version
+        run: test "$(node -v)" = v20.20.2
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Audit backend dependencies
+        working-directory: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit=0
+          npm audit --include=dev --include=optional --include=peer --audit-level=low --json > "$RUNNER_TEMP/audit.json" || audit=$?
+          node -e 'const a=require(process.argv[1]); console.log(JSON.stringify(a.metadata?.vulnerabilities)); for(const [name,v] of Object.entries(a.vulnerabilities??{})) console.log(JSON.stringify({name,severity:v.severity,range:v.range})); if(a.metadata?.vulnerabilities?.total!==0) process.exit(1)' "$RUNNER_TEMP/audit.json"
+          test "$audit" = 0
+
+      - name: Typecheck backend
+        working-directory: backend
+        run: npm run typecheck
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Audit frontend dependencies
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          audit=0
+          npm audit --include=dev --include=optional --include=peer --audit-level=low --json > "$RUNNER_TEMP/audit.json" || audit=$?
+          node -e 'const a=require(process.argv[1]); console.log(JSON.stringify(a.metadata?.vulnerabilities)); for(const [name,v] of Object.entries(a.vulnerabilities??{})) console.log(JSON.stringify({name,severity:v.severity,range:v.range})); if(a.metadata?.vulnerabilities?.total!==0) process.exit(1)' "$RUNNER_TEMP/audit.json"
+          test "$audit" = 0
+
+      - name: Typecheck frontend
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Build frontend
+        working-directory: frontend
+        env:
+          VITE_API_URL: http://localhost:5000/api
+          VITE_SOCKET_URL: http://localhost:5000
+        run: npm run build
+
+      - name: Install QA Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Test sanitized V2-11E Batch 4 public and account accessibility
+        working-directory: frontend
+        run: npx playwright test --config playwright.polish-visual.config.ts
+
+      - name: Validate Docker Compose
+        run: docker compose config --quiet
+
+      - name: Verify no dependency lock changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git diff --name-only -- backend/package.json backend/package-lock.json frontend/package.json frontend/package-lock.json)"
